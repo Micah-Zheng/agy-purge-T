@@ -746,3 +746,214 @@ test('mascot Preload 生成块：语法合法、含起止标记且不引用 Node
   assert.doesNotThrow(() => new vm.Script(code));
   assert.doesNotMatch(code, /require\s*\(\s*['"](?:node:)?(?:fs|path|os|child_process)['"]\s*\)/);
 });
+
+function withTempEnv(vars, fn) {
+  const saved = {};
+  for (const k of Object.keys(vars)) {
+    saved[k] = process.env[k];
+    if (vars[k] === undefined) delete process.env[k];
+    else process.env[k] = vars[k];
+  }
+  const restore = () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  try {
+    const out = fn();
+    if (out && typeof out.then === 'function') return out.finally(restore);
+    restore();
+    return out;
+  } catch (err) {
+    restore();
+    throw err;
+  }
+}
+
+test('reanchor：仅看板娘模式（divert.applied=false, mascot.applied=true）只重锚 mascot，不误开 divert', async () => {
+  const { ensureAnchors } = await import('../lib/reanchor.mjs');
+  const { saveDivertConfig } = await import('../lib/divert.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-re-m-'));
+  const hostRoot = path.join(dir, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  const dataDir = path.join(dir, 'data');
+  fs.mkdirSync(resDir, { recursive: true });
+  const asarFile = path.join(resDir, 'app.asar');
+  fs.writeFileSync(asarFile, buildMockAsar());
+
+  saveDivertConfig(dataDir, { applied: false, port: 50100 });
+  mascot.saveMascotConfig(dataDir, { applied: true, enabled: true, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') }, { allowSystem: true });
+
+  const ctx = { dataDir, installDir: path.join(dir, 'plugin'), repoRoot: REPO_ROOT, host: { root: hostRoot, resources: resDir, asar: asarFile, languageServer: path.join(resDir, 'bin', 'none') } };
+  const r = ensureAnchors(ctx, { port: 50100 });
+  assert.equal(r.ok, true, r.notes.join(' | '));
+  assert.equal(r.changed, true);
+  assert.equal(asarMod.asarPatchState(asarFile).mascot.applied, true, '看板娘必须被重锚');
+  assert.equal(asarMod.asarPatchState(asarFile).divert.local, false, '显式关闭的 divert 不得被误开');
+});
+
+test('reanchor：divert 与 mascot 均启用时宿主升级覆盖 app.asar，ensureAnchors 同时重锚两者并刷新备份', async () => {
+  const { ensureAnchors } = await import('../lib/reanchor.mjs');
+  const { saveDivertConfig } = await import('../lib/divert.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-re-both-'));
+  const hostRoot = path.join(dir, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  const dataDir = path.join(dir, 'data');
+  fs.mkdirSync(resDir, { recursive: true });
+  const asarFile = path.join(resDir, 'app.asar');
+  const v2 = buildMockAsar({ lsDefaults: "exports.LS_CLOUD_CODE_ENDPOINT = 'https://daily-cloudcode-pa.googleapis.com';\n// v2.43\nfunction baseLsArgs(){ return ['--cloud_code_endpoint', exports.LS_CLOUD_CODE_ENDPOINT]; }\n" });
+  fs.writeFileSync(asarFile, v2);
+  // 旧版本备份
+  fs.writeFileSync(asarMod.asarBackupPath(asarFile), buildMockAsar());
+
+  saveDivertConfig(dataDir, { applied: true, port: 50100 });
+  mascot.saveMascotConfig(dataDir, { applied: true, enabled: true, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') }, { allowSystem: true });
+
+  const ctx = { dataDir, installDir: path.join(dir, 'plugin'), repoRoot: REPO_ROOT, host: { root: hostRoot, resources: resDir, asar: asarFile, languageServer: path.join(resDir, 'bin', 'none') } };
+  const r = ensureAnchors(ctx, { port: 50100 });
+  assert.equal(r.ok, true, r.notes.join(' | '));
+  const st = asarMod.asarPatchState(asarFile);
+  assert.equal(st.divert.local, true);
+  assert.equal(st.mascot.applied, true);
+  assert.deepEqual(fs.readFileSync(asarMod.asarBackupPath(asarFile)), v2, '升级后备份必须刷新为新版纯净原件');
+});
+
+test('uninstall：默认保留 <dataDir>/mascots 用户皮肤目录，传 purgeMascots: true 时一并删除', async () => {
+  const { install, uninstall } = await import('../lib/install.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-un-m-'));
+  const gemini = path.join(base, 'gemini');
+  const dataDir = path.join(base, 'data');
+  const root = path.join(gemini, 'config');
+  fs.mkdirSync(root, { recursive: true });
+
+  await withTempEnv(
+    { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_CONFIG_DIR: undefined, GEMINI_CONFIG_DIR: undefined, PLUGIN_DATA: undefined, ANTIGRAVITY_INSTALL: path.join(base, 'no-host') },
+    () => {
+      install({ root, grants: false });
+      const customPack = path.join(mascot.userMascotsDir(dataDir), 'my-doro');
+      fs.mkdirSync(customPack, { recursive: true });
+      fs.writeFileSync(path.join(customPack, 'idle.svg'), '<svg/>', 'utf8');
+
+      // 默认卸载：保留 mascots/
+      uninstall({ root, purgeData: true });
+      assert.equal(fs.existsSync(path.join(customPack, 'idle.svg')), true, '默认 uninstall 必须保留用户皮肤目录');
+
+      // 带 purgeMascots: true 卸载：删除 mascots/
+      install({ root, grants: false });
+      uninstall({ root, purgeData: true, purgeMascots: true });
+      assert.equal(fs.existsSync(mascot.userMascotsDir(dataDir)), false, 'purgeMascots=true 必须清理用户皮肤目录');
+    },
+  );
+});
+
+test('doctor：未启用时 mascot 项为 pass；启用后校验 asar 锚点与皮肤包完整性', async () => {
+  const { install, buildContext } = await import('../lib/install.mjs');
+  const { runDoctor } = await import('../lib/doctor.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-doc-m-'));
+  const gemini = path.join(base, 'gemini');
+  const dataDir = path.join(base, 'data');
+  const hostRoot = path.join(base, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  const root = path.join(gemini, 'config');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  const asarFile = path.join(resDir, 'app.asar');
+  fs.writeFileSync(asarFile, buildMockAsar());
+
+  await withTempEnv(
+    { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_CONFIG_DIR: undefined, GEMINI_CONFIG_DIR: undefined, PLUGIN_DATA: undefined, ANTIGRAVITY_INSTALL: hostRoot },
+    () => {
+      install({ root, grants: false });
+      const ctx = buildContext({ root });
+      const rep0 = runDoctor(ctx, { selfTest: false });
+      const m0 = rep0.checks.find((c) => c.id === 'mascot');
+      assert.ok(m0, 'doctor 应包含 mascot 检查项');
+      assert.equal(m0.state, 'pass');
+      assert.match(m0.detail, /未启用/);
+
+      // 标记已启用但未打 asar → 应告警 warn
+      mascot.saveMascotConfig(dataDir, { applied: true, enabled: true, packId: 'whale' }, { allowSystem: true });
+      const repWarn = runDoctor(ctx, { selfTest: false });
+      const mWarn = repWarn.checks.find((c) => c.id === 'mascot');
+      assert.equal(mWarn.state, 'warn');
+
+      // 打入 asar 后 → pass
+      mascot.applyMascotAsar(asarFile, { hostRoot, dataDir, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') });
+      const repOk = runDoctor(ctx, { selfTest: false });
+      const mOk = repOk.checks.find((c) => c.id === 'mascot');
+      assert.equal(mOk.state, 'pass', mOk.detail);
+      assert.match(mOk.detail, /whale|鲸鱼娘/);
+    },
+  );
+});
+
+test('server：/api/mascot/select 与 /api/mascot/config 拒绝无 CSRF 令牌（403），合法令牌成功更新 mascot.json 且变更 configSig', async () => {
+  const { startServer } = await import('../lib/server.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-srv-m-'));
+  const gemini = path.join(base, 'gemini');
+  const dataDir = path.join(base, 'data');
+  const root = path.join(gemini, 'config');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  await withTempEnv(
+    { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_CONFIG_DIR: undefined, GEMINI_CONFIG_DIR: undefined, PLUGIN_DATA: undefined, ANTIGRAVITY_INSTALL: path.join(base, 'no-host') },
+    async () => {
+      const srv = await startServer({ root, port: 0 });
+      const actualPort = srv.server.address().port;
+      const baseUrl = `http://127.0.0.1:${actualPort}`;
+      try {
+        // 首页包含看板娘控制卡片
+        const html = await (await fetch(`${baseUrl}/`)).text();
+        assert.match(html, /看板娘/);
+
+        // 无令牌返回 403
+        const bad = await fetch(`${baseUrl}/api/mascot/select`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ packId: 'doro' }),
+        });
+        assert.equal(bad.status, 403);
+
+        // 合法令牌切换皮肤
+        const sig0 = mascot.computeConfigSig(dataDir);
+        const selRes = await fetch(`${baseUrl}/api/mascot/select`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-agy-token': srv.token },
+          body: JSON.stringify({ packId: 'doro' }),
+        });
+        assert.equal(selRes.status, 200);
+        const selJson = await selRes.json();
+        assert.equal(selJson.ok, true);
+        assert.equal(selJson.config.packId, 'doro');
+        assert.notEqual(selJson.configSig, sig0);
+
+        // 合法令牌修改配置
+        const cfgRes = await fetch(`${baseUrl}/api/mascot/config`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-agy-token': srv.token },
+          body: JSON.stringify({ patch: { scale: 1.25, muted: true, opacity: 0.85 } }),
+        });
+        assert.equal(cfgRes.status, 200);
+        const cfgJson = await cfgRes.json();
+        assert.equal(cfgJson.ok, true);
+        assert.equal(cfgJson.config.scale, 1.25);
+        assert.equal(cfgJson.config.muted, true);
+        assert.equal(cfgJson.config.opacity, 0.85);
+      } finally {
+        await new Promise((r) => srv.server.close(r));
+      }
+    },
+  );
+});
