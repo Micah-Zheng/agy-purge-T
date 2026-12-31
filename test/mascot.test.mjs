@@ -362,3 +362,171 @@ test('mascot 状态回退链：resolveStateAsset 正确回退 thinking→running
   assert.equal(mascot.resolveStateAsset(assets2, 'thinking'), 'data:greet');
   assert.equal(mascot.resolveStateAsset({}, 'idle'), null);
 });
+
+test('overlay 窗口过滤：放行本地回环 Hub 主帧，拒绝 --agy-backend=ssh / iframe / data: / devtools:', async () => {
+  const overlay = await import('../lib/mascot-overlay.mjs');
+  assert.equal(
+    overlay.shouldMountMascotWindow({
+      isMainFrame: true,
+      argv: ['--agy-wcv-three-layer-stack=1'],
+      isTopFrame: true,
+      protocol: 'http:',
+      hostname: '127.0.0.1',
+    }),
+    true,
+  );
+  assert.equal(
+    overlay.shouldMountMascotWindow({
+      isMainFrame: true,
+      argv: [],
+      isTopFrame: true,
+      protocol: 'https:',
+      hostname: 'localhost',
+    }),
+    true,
+  );
+  assert.equal(
+    overlay.shouldMountMascotWindow({
+      isMainFrame: true,
+      argv: ['--agy-backend=ssh'],
+      isTopFrame: true,
+      protocol: 'http:',
+      hostname: '127.0.0.1',
+    }),
+    false,
+    'SSH 远程窗口必须排除',
+  );
+  assert.equal(
+    overlay.shouldMountMascotWindow({
+      isMainFrame: false,
+      argv: [],
+      isTopFrame: true,
+      protocol: 'http:',
+      hostname: '127.0.0.1',
+    }),
+    false,
+    '子帧必须排除',
+  );
+  assert.equal(
+    overlay.shouldMountMascotWindow({
+      isMainFrame: true,
+      argv: [],
+      isTopFrame: false,
+      protocol: 'http:',
+      hostname: '127.0.0.1',
+    }),
+    false,
+    'iframe 必须排除',
+  );
+  assert.equal(
+    overlay.shouldMountMascotWindow({
+      isMainFrame: true,
+      argv: [],
+      isTopFrame: true,
+      protocol: 'data:',
+      hostname: '',
+    }),
+    false,
+    'data: 过渡幕布必须排除',
+  );
+  assert.equal(
+    overlay.shouldMountMascotWindow({
+      isMainFrame: true,
+      argv: [],
+      isTopFrame: true,
+      protocol: 'devtools:',
+      hostname: 'devtools',
+    }),
+    false,
+    'devtools 必须排除',
+  );
+});
+
+test('overlay 状态机：优先级与去重（drag > pet > alert > success > tool > running > thinking > sleep > coffee > idle）', async () => {
+  const overlay = await import('../lib/mascot-overlay.mjs');
+  const now = 1_700_000_000_000;
+  const recentIso = (deltaMs) => new Date(now - deltaMs).toISOString();
+
+  // drag 最高优先
+  assert.equal(
+    overlay.computeMascotState({
+      dragging: true,
+      tempState: { state: 'petHead', until: now + 1000 },
+      domRunning: true,
+      now,
+    }).state,
+    'drag',
+  );
+
+  // petHead > alert / running
+  assert.equal(
+    overlay.computeMascotState({
+      dragging: false,
+      tempState: { state: 'petHead', until: now + 1000 },
+      events: [{ ts: recentIso(1000), event: 'PostInvocation:heal' }],
+      domRunning: true,
+      now,
+    }).state,
+    'petHead',
+  );
+
+  // alert 覆盖 heal / PreToolUse:deny / PostToolUse:error / Stop:continue / hookErrorMtimeMs，且同时间戳不重复触发
+  for (const evName of ['PostInvocation:heal', 'PreToolUse:deny', 'PostToolUse:error', 'Stop:continue']) {
+    const ts = recentIso(1500);
+    const r1 = overlay.computeMascotState({ events: [{ ts, event: evName }], now });
+    assert.equal(r1.state, 'alert', `${evName} 应触发 alert`);
+    assert.equal(r1.seenEventTs, ts);
+    // 过期后且相同时间戳不应重复触发
+    const r2 = overlay.computeMascotState({
+      events: [{ ts, event: evName }],
+      seenEventTs: r1.seenEventTs,
+      alertUntil: 0,
+      now: now + 6000,
+    });
+    assert.equal(r2.state, 'idle', `${evName} 去重后不应重复触发`);
+  }
+
+  // hook-errors.log mtime 推进触发 alert
+  const rErr = overlay.computeMascotState({ hookErrorMtimeMs: now - 1000, seenHookErrorMs: 0, now });
+  assert.equal(rErr.state, 'alert');
+
+  // Stop:NO_TOOL_CALL 触发 success
+  const rOk = overlay.computeMascotState({ events: [{ ts: recentIso(1000), event: 'Stop:NO_TOOL_CALL' }], now });
+  assert.equal(rOk.state, 'success');
+
+  // tool（events 或 domToolRunning）> running > thinking
+  assert.equal(
+    overlay.computeMascotState({ events: [{ ts: recentIso(1000), event: 'PreToolUse' }], domRunning: true, now }).state,
+    'tool',
+  );
+  assert.equal(overlay.computeMascotState({ domRunning: true, domToolRunning: true, now }).state, 'tool');
+  assert.equal(overlay.computeMascotState({ domRunning: true, now }).state, 'running');
+  assert.equal(
+    overlay.computeMascotState({ events: [{ ts: recentIso(2000), event: 'PreInvocation:new-turn' }], now }).state,
+    'thinking',
+  );
+  assert.equal(
+    overlay.computeMascotState({ events: [{ ts: recentIso(2000), event: 'PreInvocation:skip' }], now }).state,
+    'idle',
+    'PreInvocation:skip 不触发 thinking',
+  );
+
+  // 空闲态：sleep (≥5m) > coffee (≥90s) > idle
+  assert.equal(overlay.computeMascotState({ idleMs: 6 * 60 * 1000, now }).state, 'sleep');
+  assert.equal(overlay.computeMascotState({ idleMs: 120 * 1000, now }).state, 'coffee');
+  assert.equal(overlay.computeMascotState({ idleMs: 5 * 1000, now }).state, 'idle');
+});
+
+test('overlay 生成脚本：合法 JS 语法、不含 eval/new Function/Node 内置模块、含幂等与样式回退', async () => {
+  const vm = await import('node:vm');
+  const overlay = await import('../lib/mascot-overlay.mjs');
+  const src = overlay.buildMascotPreloadRuntimeSource();
+  assert.doesNotThrow(() => new vm.Script(src), 'Preload 运行时源码必须是合法 JS');
+  assert.doesNotMatch(src, /\beval\s*\(/, '禁止使用 eval');
+  assert.doesNotMatch(src, /\bnew\s+Function\s*\(/, '禁止使用 new Function');
+  assert.doesNotMatch(src, /require\s*\(\s*['"](?:node:)?(?:fs|path|os|child_process)['"]\s*\)/, '沙箱 preload 禁止调用 Node 内置模块');
+  assert.match(src, /__agyPurgeMascotUi/);
+  assert.match(src, /adoptedStyleSheets/);
+  assert.match(src, /setPointerCapture/);
+  assert.match(src, /agy-purge:mascot/);
+});
