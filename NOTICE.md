@@ -29,7 +29,9 @@
 - **Sutera-Diffusus/dsh-whale-musume** — <https://github.com/Sutera-Diffusus/dsh-whale-musume>（MIT License，提交 `ab40261107d4d1701aeec02a96f27ddfa20c5533`）
   - 版权声明：`Copyright (c) 2026 Sutera-Diffusus`
 
-内置皮肤包 `assets/mascots/doro/` 中的矢量 `.svg` 形象为本项目按 MIT 协议原创绘制。
+内置皮肤包 `assets/mascots/whale-gemini/` 通过 `basePack: "whale"` 复用上述素材并在运行时执行选择性蓝通道 Gemini 配色染色，同样遵循 MIT 协议并保留上述版权声明。
+
+内置皮肤包 `assets/mascots/doro/` 与 `assets/mascots/hajimi/` 中的矢量 `.svg` 形象为本项目按 MIT 协议原创绘制。
 
 ## 名称归属
 

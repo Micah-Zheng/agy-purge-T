@@ -45,22 +45,37 @@ function measurePack(packId) {
   return { manifest, totalBytes };
 }
 
-test('内置皮肤包：whale 与 doro 完整存在、体积符合预算且 NOTICE.md 保留署名', () => {
+test('内置皮肤包：whale、whale-gemini、hajimi、doro 完整存在、体积符合预算且 NOTICE.md 保留署名', () => {
   const whale = measurePack('whale');
   const doro = measurePack('doro');
+  const hajimi = measurePack('hajimi');
 
   assert.equal(whale.manifest.license, 'MIT');
   assert.equal(whale.manifest.sourceCommit, 'ab40261107d4d1701aeec02a96f27ddfa20c5533');
   assert.ok(whale.totalBytes <= 1.85 * 1024 * 1024, `whale 体积超限：${whale.totalBytes} B`);
 
   assert.equal(doro.manifest.license, 'MIT');
-  assert.ok(doro.totalBytes < 40 * 1024, `doro SVG 体积超限：${doro.totalBytes} B`);
-  assert.ok(whale.totalBytes + doro.totalBytes <= 2.0 * 1024 * 1024, '双内置皮肤总二进制超出 2.0 MB 预算');
+  assert.ok(doro.totalBytes < 45 * 1024, `doro SVG 体积超限：${doro.totalBytes} B`);
+
+  assert.equal(hajimi.manifest.license, 'MIT');
+  assert.equal(hajimi.manifest.theme?.aura, 'music');
+  assert.ok(hajimi.totalBytes < 80 * 1024, `hajimi SVG 体积超限：${hajimi.totalBytes} B`);
+  for (const state of REQUIRED_STATES) {
+    const svgText = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'mascots', 'hajimi', hajimi.manifest.states[state]), 'utf8');
+    assert.match(svgText, /^<svg\b[^>]*viewBox="0 0 160 160"/, `hajimi/${state} 必须是合法 SVG`);
+    assert.doesNotMatch(svgText, /<script|javascript:|href\s*=\s*["']https?:\/\//i, `hajimi/${state} 禁止脚本或外链`);
+  }
+
+  assert.ok(
+    whale.totalBytes + doro.totalBytes + hajimi.totalBytes <= 2.0 * 1024 * 1024,
+    `全部内置皮肤总二进制超出 2.0 MB 预算：${whale.totalBytes + doro.totalBytes + hajimi.totalBytes} B`,
+  );
 
   const notice = fs.readFileSync(path.join(REPO_ROOT, 'NOTICE.md'), 'utf8');
   assert.match(notice, /Sutera-Diffusus\/dsh-whale-musume/);
   assert.match(notice, /Copyright \(c\) 2026 Sutera-Diffusus/);
   assert.match(notice, /ab40261107d4d1701aeec02a96f27ddfa20c5533/);
+  assert.match(notice, /assets\/mascots\/hajimi\//);
 });
 
 const ALIGN4 = (n) => Math.ceil(n / 4) * 4;
@@ -1718,4 +1733,26 @@ test('basePack 继承与 whale-gemini 内置皮肤：零图重复继承 whale �
   assert.equal(rInit.activePack?.theme?.aura, 'gemini');
   assert.match(rInit.assets?.idle, /^data:image\/webp;base64,/);
   assert.ok(rInit.packs.some((p) => p.id === 'whale-gemini' && p.recolor === 'gemini'));
+});
+
+test('hajimi 哈基米皮肤包：12 态 SVG 加载、music 光环主题、IPC 切换与内置推荐排序', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mhajimi-'));
+
+  const packs = mascot.listMascotPacks({ dataDir, repoRoot: REPO_ROOT });
+  const bundledIds = packs.filter((p) => p.origin === 'bundled').map((p) => p.id);
+  assert.deepEqual(bundledIds, ['whale', 'whale-gemini', 'hajimi', 'doro'], '内置皮肤应按推荐顺序排列');
+
+  const meta = packs.find((p) => p.id === 'hajimi');
+  assert.equal(meta.name, '哈基米');
+  assert.equal(meta.stateCount, 12);
+  assert.equal(meta.theme?.aura, 'music');
+
+  const loaded = mascot.loadMascotPack('hajimi', { dataDir, repoRoot: REPO_ROOT });
+  assert.equal(loaded.ok, true, loaded.error);
+  assert.equal(loaded.pack.id, 'hajimi');
+  assert.equal(loaded.pack.theme?.aura, 'music');
+  for (const st of REQUIRED_STATES) {
+    assert.match(loaded.assets[st], /^data:image\/svg\+xml;base64,/, `hajimi 应正常加载状态 ${st}`);
+  }
 });

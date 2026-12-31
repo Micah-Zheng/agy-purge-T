@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160">
+  <defs>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE09A"/>
+      <stop offset="52%" stop-color="#FFA94D"/>
+      <stop offset="100%" stop-color="#E77B2A"/>
+    </linearGradient>
+    <linearGradient id="belly" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#FFEAD0"/>
+    </linearGradient>
+    <linearGradient id="earIn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFBDD0"/>
+      <stop offset="100%" stop-color="#FF83A5"/>
+    </linearGradient>
+    <linearGradient id="eyeG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2B3642"/>
+      <stop offset="55%" stop-color="#3F9E72"/>
+      <stop offset="100%" stop-color="#FFE074"/>
+    </linearGradient>
+    <linearGradient id="bell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF3B0"/>
+      <stop offset="100%" stop-color="#F59F00"/>
+    </linearGradient>
+    <linearGradient id="honey" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE885"/>
+      <stop offset="100%" stop-color="#F08C00"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <ellipse cx="80" cy="147" rx="44" ry="7" fill="#4A2714" opacity="0.14"/>
+    <!-- 蜷成一团的橘猫面包 -->
+    <path d="M32 126 C28 96 52 84 80 84 C112 84 134 98 128 128 C124 143 105 146 80 146 C54 146 36 142 32 126 Z" fill="url(#fur)" stroke="#4A2714" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M118 112 C133 116 136 133 116 138 C104 141 96 135 100 128" fill="url(#fur)" stroke="#4A2714" stroke-width="3" stroke-linecap="round"/>
+    <path d="M46 118 L56 121 M44 128 L54 130" stroke="#C95B16" stroke-width="2.8" stroke-linecap="round" opacity="0.8"/>
+    
+    
+    <path d="M40 78 L25 59 Q41 52 59 64 Z" fill="url(#fur)" stroke="#4A2714" stroke-width="3.1" stroke-linejoin="round"/>
+    <path d="M41 73 L32 62 Q42 58 52 65 Z" fill="url(#earIn)"/>
+    <path d="M120 78 L135 59 Q119 52 101 64 Z" fill="url(#fur)" stroke="#4A2714" stroke-width="3.1" stroke-linejoin="round"/>
+    <path d="M119 73 L128 62 Q118 58 108 65 Z" fill="url(#earIn)"/>
+    <path d="M36 93 C36 66 54 54 80 54 C106 54 124 66 124 93 C124 115 106 126 80 126 C54 126 36 115 36 93 Z" fill="url(#fur)" stroke="#4A2714" stroke-width="3.2" stroke-linejoin="round"/>
+    <!-- forehead M tabby stripes -->
+    <path d="M68 58 L72 69 M80 56 L80 71 M92 58 L88 69" stroke="#C95B16" stroke-width="3.2" stroke-linecap="round"/>
+    <!-- cheek tabby stripes -->
+    <path d="M39 89 L48 91 M39 97 L47 98 M121 89 L112 91 M121 97 L113 98" stroke="#C95B16" stroke-width="2.6" stroke-linecap="round" opacity="0.85"/>
+    <!-- cream muzzle -->
+    <ellipse cx="80" cy="106" rx="18" ry="12" fill="url(#belly)"/>
+    <!-- rosy blush -->
+    <ellipse cx="52" cy="104" rx="8.5" ry="4.6" fill="#FF7B9C" opacity="0.48"/>
+    <ellipse cx="108" cy="104" rx="8.5" ry="4.6" fill="#FF7B9C" opacity="0.48"/>
+    <!-- eyes -->
+    <g fill="none" stroke="#4A2714" stroke-width="2.9" stroke-linecap="round">
+        <path d="M53 93 Q61 98 69 93"/>
+        <path d="M91 93 Q99 98 107 93"/>
+      </g>
+    <!-- pink nose -->
+    <path d="M76.8 100 L83.2 100 L80 104 Z" fill="#FF7B9C" stroke="#4A2714" stroke-width="1.6" stroke-linejoin="round"/>
+    <!-- mouth -->
+    <path d="M75 109 Q80 113 85 109" fill="none" stroke="#4A2714" stroke-width="2.3" stroke-linecap="round"/>
+    <!-- whiskers -->
+    <g stroke="#4A2714" stroke-width="2" stroke-linecap="round" opacity="0.72">
+      <path d="M44 101 L28 98 M44 106 L27 107 M46 111 L31 115"/>
+      <path d="M116 101 L132 98 M116 106 L133 107 M114 111 L129 115"/>
+    </g>
+    
+    <g transform="rotate(0 58 138)">
+    <ellipse cx="58" cy="138" rx="10" ry="6.5" fill="url(#belly)" stroke="#4A2714" stroke-width="2.9"/>
+    <path d="M55 141 L55 145 M61 141 L61 145" stroke="#4A2714" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+    <g transform="rotate(0 102 138)">
+    <ellipse cx="102" cy="138" rx="10" ry="6.5" fill="url(#belly)" stroke="#4A2714" stroke-width="2.9"/>
+    <path d="M99 141 L99 145 M105 141 L105 145" stroke="#4A2714" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+    <!-- 鼻涕泡与 Zzz -->
+    <circle cx="91" cy="111" r="7.5" fill="#D0EBFF" fill-opacity="0.72" stroke="#5C9CE6" stroke-width="1.8"/>
+    <circle cx="89" cy="108.5" r="2" fill="#FFF"/>
+    <g fill="#748FFC" stroke="#4A2714" stroke-width="0.9" font-family="ui-sans-serif,sans-serif" font-weight="800">
+      <text x="112" y="54" font-size="14">z</text>
+      <text x="123" y="42" font-size="18">Z</text>
+      <text x="136" y="30" font-size="13">z</text>
+    </g>
+  </g>
+</svg>

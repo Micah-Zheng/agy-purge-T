@@ -1,0 +1,80 @@
+{
+  "id": "hajimi",
+  "name": "哈基米",
+  "description": "原创 MIT 许可曼波胖橘猫「哈基米」12 态矢量看板娘（含蜂蜜水、小鱼干、炸毛哈气飞机耳与提后颈彩蛋）",
+  "author": "agy-purge contributors",
+  "license": "MIT",
+  "source": "https://github.com/Micah-Zheng/agy-purge-T",
+  "baseSize": 134,
+  "theme": {
+    "accent": "#FF9F43",
+    "accent2": "#FFD166",
+    "accent3": "#FF7B9C",
+    "glow": "rgba(255, 159, 67, 0.42)",
+    "aura": "music"
+  },
+  "states": {
+    "idle": "idle.svg",
+    "greet": "greet.svg",
+    "coffee": "coffee.svg",
+    "sleep": "sleep.svg",
+    "thinking": "thinking.svg",
+    "running": "running.svg",
+    "tool": "tool.svg",
+    "success": "success.svg",
+    "alert": "alert.svg",
+    "petHead": "pet-head.svg",
+    "petBelly": "pet-belly.svg",
+    "drag": "drag.svg"
+  },
+  "lines": {
+    "greet": [
+      "哈基米上线！曼波～ 今天也一起顺滑写代码 ♪",
+      "喵呜！四层破甲已就位，先来口蜂蜜水开工吧！"
+    ],
+    "idle": [
+      "大橘乖乖揣手待命中，有活随时喊我～",
+      "曼波曼波… 正在用肉垫帮你盯紧窗口呢 ♪"
+    ],
+    "thinking": [
+      "嗯喵… 橘猫脑瓜高速运转，正在盘算最优解…",
+      "歪头思考中：这个逻辑能不能像小鱼干一样丝滑？"
+    ],
+    "running": [
+      "肉垫敲键盘冒烟啦！哒哒哒全速输出中 ♪",
+      "哈基米火力全开，代码正在飞速刷屏！"
+    ],
+    "tool": [
+      "戴好护目镜，抄起小扳手！工具放行执行中…",
+      "收到工具指令，本喵亲自拧螺丝干活啦！"
+    ],
+    "success": [
+      "大成功喵！奖励自己一条金灿灿小鱼干 ★",
+      "漂亮收工！曼波胜利小舞跳起来 ♪"
+    ],
+    "alert": [
+      "哈——！（炸毛飞机耳）检测到异常或急救，快看输出！",
+      "喵呜！刚刚有拦截波动，本喵已经帮你哈气警告啦！"
+    ],
+    "petHead": [
+      "呼噜噜噜… 摸头好舒服，干劲瞬间 +100% ♥",
+      "耳朵都被你揉扁啦～ 再多摸两下嘛！"
+    ],
+    "petBelly": [
+      "达咩！大橘的软乎乎肚皮才不给随便偷袭！",
+      "喂喂喂，再戳肚皮本喵要对你哈气了哦！"
+    ],
+    "drag": [
+      "喵哇！！后颈肉被拎起来啦，脚脚悬空啦！",
+      "放本喵下来！要把大橘搬去哪个角落晒太阳呀？"
+    ],
+    "coffee": [
+      "咕嘟咕嘟… 喝口暖乎乎的蜂蜜水充能 ♪",
+      "哈基米喝蜂蜜水摸鱼中，歇完这口继续卷！"
+    ],
+    "sleep": [
+      "Zzz… 蜷成一颗香喷喷的橘猫面包…",
+      "呼噜… 梦里全是蜂蜜水和小鱼干… 喊我就醒。"
+    ]
+  }
+}
