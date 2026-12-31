@@ -207,3 +207,158 @@ test('asar 协调：writeAsarAtomic 落盘完整且不留 .agypurge.tmp', () => 
   assert.deepEqual(fs.readFileSync(file), payload);
   assert.equal(fs.existsSync(`${file}.agypurge.tmp`), false);
 });
+
+test('mascot 配置：saveMascotConfig 过滤非法/系统字段并夹紧 scale/opacity', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcfg-'));
+
+  const initial = mascot.mascotConfig(dataDir);
+  assert.equal(initial.exists, false);
+  assert.equal(initial.applied, false);
+  assert.equal(initial.packId, 'whale');
+
+  const sig0 = mascot.computeConfigSig(dataDir);
+  const saved = mascot.saveMascotConfig(dataDir, {
+    applied: true,
+    pluginAssetsDir: '/evil',
+    packId: 'doro',
+    scale: 9.9,
+    opacity: 0.01,
+    muted: true,
+    unknownField: 'drop-me',
+  });
+  assert.equal(saved.applied, false, '未传 allowSystem 时禁止改写系统字段 applied');
+  assert.equal(saved.pluginAssetsDir, null, '未传 allowSystem 时禁止改写 pluginAssetsDir');
+  assert.equal(saved.packId, 'doro');
+  assert.equal(saved.scale, 2.5, 'scale 夹紧到上限 2.5');
+  assert.equal(saved.opacity, 0.2, 'opacity 夹紧到下限 0.2');
+  assert.equal(saved.muted, true);
+  assert.equal('unknownField' in saved, false);
+
+  const sig1 = mascot.computeConfigSig(dataDir);
+  assert.notEqual(sig1, sig0, '写配置后 configSig 必须变化');
+
+  const assetsPath = path.join(dataDir, 'plugin-assets');
+  const sysSaved = mascot.saveMascotConfig(dataDir, { applied: true, pluginAssetsDir: assetsPath }, { allowSystem: true });
+  assert.equal(sysSaved.applied, true);
+  assert.equal(sysSaved.pluginAssetsDir, path.resolve(assetsPath));
+});
+
+test('mascot 皮肤加载：内置 whale/doro 正常返回 data URI，用户同名目录覆盖内置皮肤', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mpack-'));
+  const packs = mascot.listMascotPacks({ dataDir, repoRoot: REPO_ROOT });
+  assert.ok(packs.some((p) => p.id === 'whale' && p.origin === 'bundled'));
+  assert.ok(packs.some((p) => p.id === 'doro' && p.origin === 'bundled'));
+
+  const loadedWhale = mascot.loadMascotPack('whale', { dataDir, repoRoot: REPO_ROOT });
+  assert.equal(loadedWhale.ok, true);
+  assert.match(loadedWhale.assets.idle, /^data:image\/webp;base64,/);
+
+  const loadedDoro = mascot.loadMascotPack('doro', { dataDir, repoRoot: REPO_ROOT });
+  assert.equal(loadedDoro.ok, true);
+  assert.match(loadedDoro.assets.idle, /^data:image\/svg\+xml;base64,/);
+
+  // 用户同名目录覆盖内置 doro
+  const customDoroDir = path.join(mascot.userMascotsDir(dataDir), 'doro');
+  fs.mkdirSync(customDoroDir, { recursive: true });
+  fs.writeFileSync(path.join(customDoroDir, 'custom.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>', 'utf8');
+  fs.writeFileSync(
+    path.join(customDoroDir, 'manifest.json'),
+    JSON.stringify({ id: 'doro', name: '自定义 Doro', states: { idle: 'custom.svg' } }),
+    'utf8',
+  );
+  const packs2 = mascot.listMascotPacks({ dataDir, repoRoot: REPO_ROOT });
+  const doroEntry = packs2.find((p) => p.id === 'doro');
+  assert.equal(doroEntry.origin, 'user');
+  assert.equal(doroEntry.name, '自定义 Doro');
+  const loadedCustom = mascot.loadMascotPack('doro', { dataDir, repoRoot: REPO_ROOT });
+  assert.equal(loadedCustom.pack.name, '自定义 Doro');
+  assert.match(loadedCustom.assets.idle, /^data:image\/svg\+xml;base64,/);
+});
+
+test('mascot 安全护栏：拒绝非法 packId、拦截 ../ 与绝对路径穿越、跳过超 2MB 图片并附 warnings', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-msec-'));
+
+  assert.equal(mascot.isValidPackId('../etc'), false);
+  assert.equal(mascot.isValidPackId('bad id'), false);
+  assert.equal(mascot.isValidPackId('good_pack-1'), true);
+  assert.equal(mascot.loadMascotPack('../etc', { dataDir, repoRoot: REPO_ROOT }).ok, false);
+
+  // 造一个包含路径穿越与超大图的恶意皮肤包
+  const evilDir = path.join(mascot.userMascotsDir(dataDir), 'evil');
+  fs.mkdirSync(evilDir, { recursive: true });
+  fs.writeFileSync(path.join(mascot.userMascotsDir(dataDir), 'secret.png'), Buffer.from('SECRET'));
+  fs.writeFileSync(path.join(evilDir, 'ok.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>', 'utf8');
+  fs.writeFileSync(path.join(evilDir, 'huge.png'), Buffer.alloc(mascot.MAX_IMAGE_BYTES + 16, 0x41));
+  fs.writeFileSync(
+    path.join(evilDir, 'manifest.json'),
+    JSON.stringify({
+      id: 'evil',
+      name: 'Evil',
+      states: {
+        idle: 'ok.svg',
+        greet: '../secret.png',
+        coffee: path.resolve(mascot.userMascotsDir(dataDir), 'secret.png'),
+        sleep: 'huge.png',
+      },
+    }),
+    'utf8',
+  );
+
+  const loaded = mascot.loadMascotPack('evil', { dataDir, repoRoot: REPO_ROOT });
+  assert.equal(loaded.ok, true);
+  assert.ok(loaded.assets.idle);
+  assert.equal(loaded.assets.greet, undefined, '相对路径穿越必须拦截');
+  assert.equal(loaded.assets.coffee, undefined, '绝对路径穿越必须拦截');
+  assert.equal(loaded.assets.sleep, undefined, '超 2MB 图片必须跳过');
+  assert.ok(loaded.warnings.length >= 3, `应记录拦截与超限 warnings：${loaded.warnings.join('; ')}`);
+});
+
+test('mascot 导入：importMascotPack 支持多图关键词映射、单图自动回落 idle、空目录返回失败', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mimp-'));
+
+  // 空目录失败
+  const emptySrc = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mempty-'));
+  const emptyRes = mascot.importMascotPack(emptySrc, { dataDir, id: 'empty' });
+  assert.equal(emptyRes.ok, false);
+
+  // 单图任意命名目录 → 自动回落 idle
+  const singleSrc = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-msingle-'));
+  fs.writeFileSync(path.join(singleSrc, '01.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const singleRes = mascot.importMascotPack(singleSrc, { dataDir, id: 'doro-mini', name: '迷你 Doro' });
+  assert.equal(singleRes.ok, true, singleRes.error);
+  assert.equal(singleRes.importedCount, 1);
+  assert.equal(singleRes.states.idle, '01.png');
+
+  // 多图关键词映射 + 跳过超 2MB
+  const multiSrc = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mmulti-'));
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  fs.writeFileSync(path.join(multiSrc, 'idle_cute.png'), pngHeader);
+  fs.writeFileSync(path.join(multiSrc, 'thinking.gif'), Buffer.from('GIF89a'));
+  fs.writeFileSync(path.join(multiSrc, 'sleep_zzz.webp'), Buffer.from('RIFF'));
+  fs.writeFileSync(path.join(multiSrc, 'angry_alert.png'), pngHeader);
+  fs.writeFileSync(path.join(multiSrc, 'too_big.png'), Buffer.alloc(mascot.MAX_IMAGE_BYTES + 10, 0));
+  const multiRes = mascot.importMascotPack(multiSrc, { dataDir, id: 'my-pet', name: '我的桌宠' });
+  assert.equal(multiRes.ok, true, multiRes.error);
+  assert.equal(multiRes.states.idle, 'idle_cute.png');
+  assert.equal(multiRes.states.thinking, 'thinking.gif');
+  assert.equal(multiRes.states.sleep, 'sleep_zzz.webp');
+  assert.equal(multiRes.states.alert, 'angry_alert.png');
+  assert.ok(multiRes.warnings.length >= 1, '超大文件应产生 warning');
+});
+
+test('mascot 状态回退链：resolveStateAsset 正确回退 thinking→running→idle 与缺图兜底', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const assets1 = { idle: 'data:idle', running: 'data:run' };
+  assert.equal(mascot.resolveStateAsset(assets1, 'thinking'), 'data:run');
+  assert.equal(mascot.resolveStateAsset(assets1, 'tool'), 'data:run');
+  assert.equal(mascot.resolveStateAsset(assets1, 'sleep'), 'data:idle');
+  assert.equal(mascot.resolveStateAsset(assets1, 'alert'), 'data:idle');
+
+  const assets2 = { greet: 'data:greet' };
+  assert.equal(mascot.resolveStateAsset(assets2, 'thinking'), 'data:greet');
+  assert.equal(mascot.resolveStateAsset({}, 'idle'), null);
+});
