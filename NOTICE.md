@@ -22,6 +22,15 @@
 - 许可：MIT（见 LICENSE）
 - 仓库：<https://github.com/machine-gun-tt/agy-purge-T>
 
+## 看板娘素材署名
+
+内置皮肤包 `assets/mascots/whale/` 中的 12 张透明背景 `.webp` 状态立绘取材自以下 MIT 开源项目：
+
+- **Sutera-Diffusus/dsh-whale-musume** — <https://github.com/Sutera-Diffusus/dsh-whale-musume>（MIT License，提交 `ab40261107d4d1701aeec02a96f27ddfa20c5533`）
+  - 版权声明：`Copyright (c) 2026 Sutera-Diffusus`
+
+内置皮肤包 `assets/mascots/doro/` 中的矢量 `.svg` 形象为本项目按 MIT 协议原创绘制。
+
 ## 名称归属
 
 `Antigravity`、`Gemini` 为 Google LLC 的商标；`DeepSeek Harness` 为对应权利人的产品名称。本项目与上述公司无隶属、赞助或背书关系。

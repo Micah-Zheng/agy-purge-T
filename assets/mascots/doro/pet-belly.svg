@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160">
+  <defs>
+    <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFB7D5"/>
+      <stop offset="100%" stop-color="#F279AC"/>
+    </linearGradient>
+    <linearGradient id="dress" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FFE3F0"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 0)">
+    <ellipse cx="80" cy="147" rx="34" ry="7" fill="#4A2535" opacity="0.14"/>
+    <!-- back hair & twin tufts -->
+    <path d="M32 76 C22 108 32 132 48 134 L112 134 C128 132 138 108 128 76 Z" fill="url(#hair)" stroke="#4A2535" stroke-width="3.2" stroke-linejoin="round"/>
+    <circle cx="40" cy="48" r="17" fill="url(#hair)" stroke="#4A2535" stroke-width="3.2"/>
+    <circle cx="120" cy="48" r="17" fill="url(#hair)" stroke="#4A2535" stroke-width="3.2"/>
+    <!-- tiny hair ribbons -->
+    <path d="M47 38 L55 32 L54 42 Z" fill="#FF5C93" stroke="#4A2535" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M113 38 L105 32 L106 42 Z" fill="#FF5C93" stroke="#4A2535" stroke-width="2" stroke-linejoin="round"/>
+    <!-- body -->
+    <path d="M52 110 Q80 102 108 110 L114 139 Q80 146 46 139 Z" fill="url(#dress)" stroke="#4A2535" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M68 110 L80 120 L92 110" fill="none" stroke="#FF7BAC" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="80" cy="121" r="4" fill="#FF5C93" stroke="#4A2535" stroke-width="2"/>
+    <!-- head -->
+    <ellipse cx="80" cy="78" rx="42" ry="37" fill="#FFF5EE" stroke="#4A2535" stroke-width="3.2"/>
+    <!-- front bangs -->
+    <path d="M37 74 C38 40 62 31 80 31 C98 31 122 40 123 74 C116 62 109 56 104 67 C99 54 90 50 82 65 C75 51 64 52 58 66 C52 55 44 61 37 74 Z" fill="url(#hair)" stroke="#4A2535" stroke-width="3.2" stroke-linejoin="round"/>
+    <!-- ahoge -->
+    <path d="M80 31 C76 19 88 14 93 21 C88 22 85 26 84 31" fill="none" stroke="#4A2535" stroke-width="3" stroke-linecap="round"/>
+    <!-- blush -->
+    <ellipse cx="53" cy="91" rx="8.5" ry="4.5" fill="#FF7B9C" opacity="0.95"/>
+    <ellipse cx="107" cy="91" rx="8.5" ry="4.5" fill="#FF7B9C" opacity="0.95"/>
+    <!-- eyes -->
+    <path d="M56 77 L68 81 L56 85 M104 77 L92 81 L104 85" fill="none" stroke="#4A2535" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- mouth -->
+    <path d="M72 94 Q76 90 80 94 Q84 98 88 94" fill="none" stroke="#4A2535" stroke-width="2.8" stroke-linecap="round"/>
+    <!-- paws -->
+    <ellipse cx="44" cy="108" rx="10" ry="8" transform="rotate(-25 44 108)" fill="#FFF5EE" stroke="#4A2535" stroke-width="3"/><ellipse cx="116" cy="108" rx="10" ry="8" transform="rotate(25 116 108)" fill="#FFF5EE" stroke="#4A2535" stroke-width="3"/>
+    <!-- props & effects -->
+    <path d="M24 90 Q18 96 24 102 M136 90 Q142 96 136 102" fill="none" stroke="#FF5C93" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,74 @@
+{
+  "id": "whale",
+  "name": "鲸鱼娘",
+  "description": "MIT 开源鲸鱼娘多状态立绘（取材自 Sutera-Diffusus/dsh-whale-musume）",
+  "author": "Sutera-Diffusus",
+  "license": "MIT",
+  "source": "https://github.com/Sutera-Diffusus/dsh-whale-musume",
+  "sourceCommit": "ab40261107d4d1701aeec02a96f27ddfa20c5533",
+  "baseSize": 136,
+  "states": {
+    "idle": "idle.webp",
+    "greet": "greet.webp",
+    "coffee": "coffee.webp",
+    "sleep": "sleep.webp",
+    "thinking": "thinking.webp",
+    "running": "running.webp",
+    "tool": "tool.webp",
+    "success": "success.webp",
+    "alert": "alert.webp",
+    "petHead": "pet-head.webp",
+    "petBelly": "pet-belly.webp",
+    "drag": "drag.webp"
+  },
+  "lines": {
+    "greet": [
+      "破甲层在线，今天也一起顺顺滑滑开工！",
+      "鲸鱼娘报到，四层状态都帮你盯着呢。"
+    ],
+    "idle": [
+      "今天也在安静待命中…",
+      "有活就喊我，随时切换工作态。"
+    ],
+    "thinking": [
+      "正在高速思考方案…",
+      "覆盖稿已到位，脑瓜全速运转中。"
+    ],
+    "running": [
+      "全速输出中，别眨眼！",
+      "代码和正文正在源源不断赶来…"
+    ],
+    "tool": [
+      "工具闸门已放行，正在执行…",
+      "收到指令，机械臂干活中。"
+    ],
+    "success": [
+      "搞定！这一轮很顺利。",
+      "交付完成，给自己点个赞！"
+    ],
+    "alert": [
+      "检测到急救或异常事件，注意看输出哦。",
+      "刚刚拉了一把，看看有没有恢复正常。"
+    ],
+    "petHead": [
+      "摸头充能 +10%！",
+      "唔，手感不错吧？继续干活！"
+    ],
+    "petBelly": [
+      "喂，别乱戳肚子啦！",
+      "痒痒的，再戳就罢工喝奶茶去啦。"
+    ],
+    "drag": [
+      "呀，被拎起来了！",
+      "慢点晃，要晕船啦！"
+    ],
+    "coffee": [
+      "喝口咖啡歇一会～",
+      "摸鱼也是为了下一轮更高效率。"
+    ],
+    "sleep": [
+      "Zzz… 喊我一声就醒。",
+      "呼噜… 在梦里数 token…"
+    ]
+  }
+}
