@@ -957,3 +957,175 @@ test('server：/api/mascot/select 与 /api/mascot/config 拒绝无 CSRF 令牌�
     },
   );
 });
+
+async function runCli(argv, env) {
+  const { spawnSync } = await import('node:child_process');
+  const cliPath = path.join(REPO_ROOT, 'bin', 'agy-purge.mjs');
+  return spawnSync(process.execPath, [cliPath, ...argv], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15000,
+    env: {
+      ...process.env,
+      NO_COLOR: '1',
+      ANTIGRAVITY_CONFIG_DIR: '',
+      GEMINI_CONFIG_DIR: '',
+      PLUGIN_DATA: '',
+      ...env,
+    },
+  });
+}
+
+test('CLI mascot：list / status --json / use / config / import 正常执行并持久化', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cli-m1-'));
+  const gemini = path.join(base, 'gemini');
+  const cfgRoot = path.join(gemini, 'config');
+  const dataDir = path.join(base, 'data');
+  const hostRoot = path.join(base, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  const customSrc = path.join(base, 'custom-src');
+  fs.mkdirSync(cfgRoot, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  fs.mkdirSync(customSrc, { recursive: true });
+  fs.writeFileSync(path.join(resDir, 'app.asar'), buildMockAsar());
+  fs.writeFileSync(path.join(customSrc, 'idle.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>', 'utf8');
+  fs.writeFileSync(path.join(customSrc, 'alert.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>', 'utf8');
+
+  const env = { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_INSTALL: hostRoot };
+
+  const rList = await runCli(['mascot', 'list', '--json', '--root', cfgRoot], env);
+  assert.equal(rList.status, 0, rList.stderr || rList.stdout);
+  const packs0 = JSON.parse(rList.stdout);
+  assert.ok(packs0.some((p) => p.id === 'whale'));
+  assert.ok(packs0.some((p) => p.id === 'doro'));
+
+  const rStatus = await runCli(['mascot', 'status', '--json', '--root', cfgRoot], env);
+  assert.equal(rStatus.status, 0, rStatus.stderr || rStatus.stdout);
+  const st0 = JSON.parse(rStatus.stdout);
+  assert.equal(st0.asar.state, 'pending');
+  assert.equal(st0.config.applied, false);
+
+  const rImp = await runCli(['mascot', 'import', customSrc, '--id', 'my-pet', '--name', '我的小宠', '--root', cfgRoot], env);
+  assert.equal(rImp.status, 0, rImp.stderr || rImp.stdout);
+
+  const rList2 = await runCli(['mascot', 'list', '--json', '--root', cfgRoot], env);
+  assert.equal(rList2.status, 0);
+  assert.ok(JSON.parse(rList2.stdout).some((p) => p.id === 'my-pet' && p.name === '我的小宠'));
+
+  const rUse = await runCli(['mascot', 'use', 'my-pet', '--root', cfgRoot], env);
+  assert.equal(rUse.status, 0, rUse.stderr || rUse.stdout);
+  assert.equal(mascot.mascotConfig(dataDir).packId, 'my-pet');
+
+  const rCfg1 = await runCli(
+    ['mascot', 'config', '--scale', '1.25', '--opacity', '0.85', '--muted', 'on', '--dock', 'top-left', '--hidden', 'on', '--root', cfgRoot],
+    env,
+  );
+  assert.equal(rCfg1.status, 0, rCfg1.stderr || rCfg1.stdout);
+  const c1 = mascot.mascotConfig(dataDir);
+  assert.equal(c1.scale, 1.25);
+  assert.equal(c1.opacity, 0.85);
+  assert.equal(c1.muted, true);
+  assert.equal(c1.dock, 'top-left');
+  assert.equal(c1.enabled, false);
+
+  const rCfg2 = await runCli(['mascot', 'config', '--enabled', 'on', '--root', cfgRoot], env);
+  assert.equal(rCfg2.status, 0, rCfg2.stderr || rCfg2.stdout);
+  assert.equal(mascot.mascotConfig(dataDir).enabled, true);
+});
+
+test('CLI mascot：apply 与 divert apply 协同落盘、互撤无损，uninstall 保留用户皮肤并输出宿主清理提醒', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cli-m2-'));
+  const gemini = path.join(base, 'gemini');
+  const cfgRoot = path.join(gemini, 'config');
+  const dataDir = path.join(base, 'data');
+  const hostRoot = path.join(base, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  const fakeAppData = path.join(base, 'appdata');
+  fs.mkdirSync(cfgRoot, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  fs.mkdirSync(fakeAppData, { recursive: true });
+  const asarFile = path.join(resDir, 'app.asar');
+  const original = buildMockAsar();
+  fs.writeFileSync(asarFile, original);
+
+  const env = {
+    AGY_PURGE_GEMINI_DIR: gemini,
+    AGY_PURGE_DATA: dataDir,
+    ANTIGRAVITY_INSTALL: hostRoot,
+    APPDATA: fakeAppData,
+  };
+
+  try {
+    const rIns = await runCli(['install', '--no-host-layers', '--root', cfgRoot], env);
+    assert.equal(rIns.status, 0, rIns.stderr || rIns.stdout);
+
+    // 放置用户自定义皮肤
+    const userPack = path.join(mascot.userMascotsDir(dataDir), 'user-doro');
+    fs.mkdirSync(userPack, { recursive: true });
+    fs.writeFileSync(path.join(userPack, 'idle.svg'), '<svg/>', 'utf8');
+
+    // 先打 mascot
+    const rMa = await runCli(['mascot', 'apply', '--force', '--root', cfgRoot], env);
+    assert.equal(rMa.status, 0, rMa.stderr || rMa.stdout);
+    assert.equal(asarMod.asarPatchState(asarFile).mascot.applied, true);
+    assert.deepEqual(fs.readFileSync(asarMod.asarBackupPath(asarFile)), original);
+
+    // 再叠加 divert
+    const port = String(53000 + Math.floor(Math.random() * 4000));
+    const rDa = await runCli(['divert', 'apply', '--force', '--no-autostart', '--port', port, '--root', cfgRoot], env);
+    assert.equal(rDa.status, 0, rDa.stderr || rDa.stdout);
+    const stBoth = asarMod.asarPatchState(asarFile);
+    assert.equal(stBoth.divert.local, true);
+    assert.equal(stBoth.mascot.applied, true);
+    assert.deepEqual(fs.readFileSync(asarMod.asarBackupPath(asarFile)), original, '叠加 divert 不得覆盖原版备份');
+
+    // 撤 divert：必须保留 mascot
+    const rDr = await runCli(['divert', 'revert', '--root', cfgRoot], env);
+    assert.equal(rDr.status, 0, rDr.stderr || rDr.stdout);
+    const stAfterDr = asarMod.asarPatchState(asarFile);
+    assert.equal(stAfterDr.divert.local, false);
+    assert.equal(stAfterDr.mascot.applied, true, 'divert revert 不得破坏看板娘挂钩');
+
+    // 卸载插件：保留用户皮肤并输出 mascot revert 提醒
+    const rUn = await runCli(['uninstall', '--root', cfgRoot], env);
+    assert.equal(rUn.status, 0, rUn.stderr || rUn.stdout);
+    assert.equal(fs.existsSync(path.join(userPack, 'idle.svg')), true, 'uninstall 默认保留用户皮肤');
+    assert.match(rUn.stdout, /mascot revert/, 'uninstall 检测到 asar 含挂钩应提示运行 mascot revert');
+
+    // 最终撤 mascot：彻底还原原版并清 .bak
+    const rMr = await runCli(['mascot', 'revert', '--force', '--root', cfgRoot], env);
+    assert.equal(rMr.status, 0, rMr.stderr || rMr.stdout);
+    assert.deepEqual(fs.readFileSync(asarFile), original);
+    assert.equal(fs.existsSync(asarMod.asarBackupPath(asarFile)), false);
+  } finally {
+    await runCli(['divert', 'stop', '--root', cfgRoot], env);
+  }
+});
+
+test('CLI install：--no-host-layers --mascot 跳过宿主写盘并给出提示', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cli-m3-'));
+  const gemini = path.join(base, 'gemini');
+  const cfgRoot = path.join(gemini, 'config');
+  const dataDir = path.join(base, 'data');
+  const hostRoot = path.join(base, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  fs.mkdirSync(cfgRoot, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  const asarFile = path.join(resDir, 'app.asar');
+  const original = buildMockAsar();
+  fs.writeFileSync(asarFile, original);
+
+  const env = { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_INSTALL: hostRoot };
+  const r = await runCli(['install', '--no-host-layers', '--mascot', '--root', cfgRoot], env);
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  assert.deepEqual(fs.readFileSync(asarFile), original, '--no-host-layers 不得改写 app.asar');
+  assert.equal(mascot.mascotConfig(dataDir).applied, false);
+  assert.match(r.stdout, /--no-host-layers/);
+  assert.match(r.stdout, /看板娘|mascot/);
+});
