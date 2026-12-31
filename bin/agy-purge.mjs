@@ -24,8 +24,19 @@ import { resolvePromptFile, promptFile, promptStats, savePrompt, resetPrompt, li
 import { HOOK_SCRIPTS, readRuntimeConfig, renderHooks, writeState } from '../lib/patches.mjs';
 import { startServer } from '../lib/server.mjs';
 import { applySonar, auditSonar, planSonar, revertSonar, sonarTargets, statusSonar } from '../lib/sonar.mjs';
-import { openAsar, packAsar, planDivert, statusDivert, verifyPacked } from '../lib/asar.mjs';
+import { ensureAsarBackup, openAsar, packAsar, planDivert, revertDivertAsar, statusDivert, verifyPacked, writeAsarAtomic } from '../lib/asar.mjs';
 import { collectArmorSources, createDivertServer, divertConfig, saveDivertConfig } from '../lib/divert.mjs';
+import {
+  applyMascotAsar,
+  importMascotPack,
+  listMascotPacks,
+  loadMascotPack,
+  mascotConfig,
+  revertMascotAsar,
+  saveMascotConfig,
+  statusMascotAsar,
+  userMascotsDir,
+} from '../lib/mascot.mjs';
 import { ensureAnchors } from '../lib/reanchor.mjs';
 import { findInstall, hostFingerprint, userDataDir } from '../lib/paths.mjs';
 
@@ -36,7 +47,7 @@ const HELP = `agy-purge —— Antigravity 破甲层
   agy-purge install [选项]               安装并落地（= apply）
   agy-purge apply [选项]                 同上，幂等
   agy-purge revert                       精确回滚，保留覆盖稿
-  agy-purge uninstall [--purge-prompt]   卸载插件并清理数据
+  agy-purge uninstall [--purge-prompt] [--purge-mascots]  卸载插件并清理数据
   agy-purge repair                       升级后修复：重渲染 hooks、补回漂移文件
   agy-purge prompt [选项]                编辑覆盖稿
   agy-purge doctor [--json]              体检 + 真跑一遍所有 hook
@@ -44,8 +55,9 @@ const HELP = `agy-purge —— Antigravity 破甲层
   agy-purge handoff [NAME] [--dir DIR] [--force] | handoff --check FILE
   agy-purge sonar [status|apply [--dry-run]|revert|audit] [--target PATH]
   agy-purge divert [status|apply|revert|start|stop|autostart on|off] [--port N]
+  agy-purge mascot [status|apply|revert|list|use|import|config]  悬浮看板娘（可选）
   agy-purge freeze | unfreeze          冻结 / 解冻宿主自动更新
-  agy-purge reanchor [--force]         宿主小版本升级后自动重锚（asar/sonar/冻结；内容锚点）
+  agy-purge reanchor [--force]         宿主小版本升级后自动重锚（asar/sonar/冻结/看板娘；内容锚点）
   agy-purge test-hook <Event> [--payload FILE]
   agy-purge version | help
 
@@ -55,7 +67,9 @@ const HELP = `agy-purge —— Antigravity 破甲层
   --grants               同时写入 globalPermissionGrants.allow（command(*), execute_url(*)）
   --grants=a,b           只写指定的授权项
   --no-grants            不碰 config.json 的授权列表（默认）
-  --no-host-layers       install 时不自动应用宿主层（divert / sonar / freeze）
+  --no-host-layers       install 时不自动应用宿主层（divert / sonar / freeze / mascot）
+  --mascot               install 时一并启用客户端悬浮看板娘
+  --purge-mascots        uninstall 时同时删除用户导入的看板娘皮肤目录
   --layers=inject,gate   只开这几层；其余关闭
   --variant gemini|claude|gpt
   --json                 JSON 输出
@@ -74,6 +88,8 @@ const BOOLEAN_FLAGS = new Set([
   'no-grants',
   'no-selftest',
   'purge-prompt',
+  'purge-mascots',
+  'mascot',
   'allow-shim-runtime',
   'no-host-layers',
   'no-autostart',
@@ -153,23 +169,35 @@ async function cmdInstall(args, { label = 'apply' } = {}) {
   process.stdout.write('\n');
   printLines(renderStatus(collectStatus(ctx)));
 
-  // install 时自动落地宿主层（divert 端点改道 / sonar / 冻结）：
+  // install 时自动落地宿主层（divert 端点改道 / sonar / 冻结 / 可选看板娘）：
   // 只有 hook+规则层不够破甲，宿主层才是出站帧/措辞映射/重试的承载。
-  if (label === 'install' && args['no-host-layers'] !== true) {
+  if (label === 'install' && args['no-host-layers'] === true) {
+    if (args.mascot === true) {
+      process.stdout.write('\n已指定 --no-host-layers：已跳过宿主层及看板娘（mascot）app.asar 挂钩。\n');
+      process.stdout.write('如需单独启用看板娘，请退出 Antigravity 后运行：node bin/agy-purge.mjs mascot apply\n');
+    }
+  } else if (label === 'install') {
+    const wantMascot = args.mascot === true || mascotConfig(ctx.dataDir).applied === true;
     process.stdout.write('\n');
-    printHeader('宿主层（divert 端点改道 / sonar / 自动更新冻结）');
+    printHeader(wantMascot ? '宿主层（divert 端点改道 / sonar / 自动更新冻结 / 看板娘）' : '宿主层（divert 端点改道 / sonar / 自动更新冻结）');
     if (!ctx.host?.asar || !fs.existsSync(ctx.host.asar)) {
       process.stdout.write('未找到 Antigravity 安装目录：已跳过宿主层（插件层仍可用）。\n');
-    } else if (antigravityRunning()) {
+    } else if (antigravityRunning() && !args.force) {
       process.stdout.write('Antigravity 正在运行：宿主层（asar/sonar）需要完全退出宿主后应用。\n');
       process.stdout.write('请完全退出 Antigravity，然后重新运行：node bin/agy-purge.mjs install\n');
-      process.stdout.write('（或单独运行 divert apply / sonar apply / freeze）\n');
+      process.stdout.write('（或单独运行 divert apply / sonar apply / freeze / mascot apply）\n');
     } else {
-      const hostArgs = args.port ? { _: ['apply'], port: args.port } : { _: ['apply'] };
+      const ctxForward = {};
+      if (args.root) ctxForward.root = args.root;
+      if (args.scope) ctxForward.scope = args.scope;
+      if (args.cwd) ctxForward.cwd = args.cwd;
+      if (args.force) ctxForward.force = true;
+      const hostArgs = args.port ? { ...ctxForward, _: ['apply'], port: args.port } : { ...ctxForward, _: ['apply'] };
       const r1 = await cmdDivert(hostArgs);
       const r2 = cmdSonar({ _: ['apply'] });
       const r3 = await cmdFreeze(args, true);
-      if (r1 !== 0 || r2 !== 0 || r3 !== 0) {
+      const r4 = wantMascot ? cmdMascot({ ...ctxForward, _: ['apply'], _preserveEnabled: args.mascot !== true }) : 0;
+      if (r1 !== 0 || r2 !== 0 || r3 !== 0 || r4 !== 0) {
         process.stdout.write('宿主层未全部成功：退出 Antigravity 后可重跑 node bin/agy-purge.mjs reanchor --force 补齐。\n');
       }
     }
@@ -197,10 +225,19 @@ function cmdRevert(args) {
 }
 
 function cmdUninstall(args) {
-  const { ctx, results } = uninstall({ ...contextOptions(args), purgePrompt: Boolean(args['purge-prompt']) });
+  const { ctx, results } = uninstall({
+    ...contextOptions(args),
+    purgePrompt: Boolean(args['purge-prompt']),
+    purgeMascots: Boolean(args['purge-mascots']),
+  });
   printHeader('agy-purge · uninstall');
   printLines(renderApplyResults(results));
   process.stdout.write(`\n覆盖稿${args['purge-prompt'] ? '已删除' : '已保留'}：${promptFile(ctx.dataDir)}\n`);
+  process.stdout.write(`用户看板娘皮肤${args['purge-mascots'] ? '已删除' : '已保留'}：${userMascotsDir(ctx.dataDir)}\n`);
+  const mSt = ctx.host?.asar ? statusMascotAsar(ctx.host.asar) : null;
+  if (mSt && (mSt.applied || mSt.partial)) {
+    process.stdout.write('! 检测到 app.asar 仍含看板娘挂钩（已自动静默），退出 Antigravity 后可运行 agy-purge mascot revert 彻底清理。\n');
+  }
   return 0;
 }
 
@@ -595,9 +632,8 @@ async function cmdDivert(args) {
       process.stderr.write('Antigravity 正在运行：先完全退出再 apply（或加 --force）\n');
       return 1;
     }
-    const backup = `${asar}.agypurge-asar.bak`;
-    // 当前 asar 是原始（远端）时刷新备份：宿主升级后旧备份属于上一版本
-    if (!fs.existsSync(backup) || !statusDivert(asar).local) fs.copyFileSync(asar, backup);
+    // 当前若是纯净原版 asar（升级后）则刷新原版备份；若已含看板娘补丁则保留既有原版备份
+    ensureAsarBackup(asar);
     const plan = planDivert(asar, port);
     if (!plan.ok) {
       process.stderr.write(`改写端点失败：${plan.why}\n`);
@@ -612,7 +648,7 @@ async function cmdDivert(args) {
         process.stderr.write(`asar 自检失败，未落盘：${v.reasons.join(', ')}\n`);
         return 1;
       }
-      fs.writeFileSync(asar, packed);
+      writeAsarAtomic(asar, packed);
       try {
         writeState(ctx.dataDir, { host: hostFingerprint(ctx.host) });
       } catch {
@@ -640,18 +676,24 @@ async function cmdDivert(args) {
   if (action === 'revert') {
     stopDivertDaemon(ctx);
     saveDivertConfig(ctx.dataDir, { applied: false });
-    const backup = `${asar}.agypurge-asar.bak`;
-    if (asar && fs.existsSync(backup)) {
-      fs.copyFileSync(backup, asar);
-      fs.rmSync(backup, { force: true });
-      try {
-        writeState(ctx.dataDir, { host: hostFingerprint(ctx.host) });
-      } catch {
-        /* ignore */
+    if (asar && fs.existsSync(asar)) {
+      const r = revertDivertAsar(asar, { hostRoot: ctx.host?.root || null });
+      if (!r.ok) {
+        process.stderr.write(`还原 app.asar 失败：${r.note || r.why}\n`);
+        return 1;
       }
-      process.stdout.write('✓ app.asar 已还原\n');
+      if (r.changed) {
+        try {
+          writeState(ctx.dataDir, { host: hostFingerprint(ctx.host) });
+        } catch {
+          /* ignore */
+        }
+        process.stdout.write(`✓ ${r.note}\n`);
+      } else {
+        process.stdout.write(`· ${r.note}\n`);
+      }
     } else {
-      process.stdout.write('· 没有 asar 备份（可能本来就未改道）\n');
+      process.stdout.write('· 未找到 app.asar（可能本来就未改道）\n');
     }
     removeDivertAutostart();
     process.stdout.write('✓ 已停止 divert 并移除开机自启\n重启 Antigravity 生效。\n');
@@ -686,6 +728,259 @@ async function cmdDivert(args) {
   }
 
   process.stderr.write('用法：agy-purge divert [status|apply|revert|start|stop|autostart on|off] [--port N] [--force] [--no-autostart]\n');
+  return 2;
+}
+
+/* ------------------------------------------------------------------ mascot */
+
+function parseOnOffFlag(raw) {
+  if (raw === true) return true;
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (['on', 'true', '1', 'yes', 'show'].includes(s)) return true;
+  if (['off', 'false', '0', 'no', 'hide'].includes(s)) return false;
+  return null;
+}
+
+function resolveMascotPluginAssetsDir(ctx, cfg) {
+  const candidates = [
+    ctx.installDir ? path.join(ctx.installDir, 'assets', 'mascots') : null,
+    cfg?.pluginAssetsDir || null,
+    ctx.repoRoot ? path.join(ctx.repoRoot, 'assets', 'mascots') : null,
+  ];
+  for (const dir of candidates) {
+    if (dir && fs.existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+function cmdMascot(args) {
+  const action = String(args._[0] || 'status').trim();
+  const ctx = buildContext(contextOptions(args));
+  const asar = ctx.host?.asar || null;
+  const cfg = mascotConfig(ctx.dataDir);
+  const pluginAssetsDir = resolveMascotPluginAssetsDir(ctx, cfg);
+  const packOpts = {
+    dataDir: ctx.dataDir,
+    installDir: ctx.installDir,
+    repoRoot: ctx.repoRoot,
+    pluginAssetsDir,
+  };
+
+  if (action === 'status') {
+    const st = asar ? statusMascotAsar(asar) : { state: 'unknown', applied: false, drifted: false, why: 'no-host-asar' };
+    const packs = listMascotPacks(packOpts);
+    if (args.json) {
+      process.stdout.write(
+        `${JSON.stringify({ asar: st, config: cfg, packs, userDir: userMascotsDir(ctx.dataDir) }, null, 2)}\n`,
+      );
+      return st.state === 'error' ? 1 : 0;
+    }
+    process.stdout.write(`asar  : ${st.state}${st.why ? ` (${st.why})` : ''}\n`);
+    process.stdout.write(
+      `mascot: ${cfg.applied ? (cfg.enabled ? '已启用' : '已挂钩但隐藏') : '未启用'} · 皮肤 ${cfg.packId} · 缩放 ${Math.round(cfg.scale * 100)}% · 透明度 ${Math.round(cfg.opacity * 100)}% · 静音 ${cfg.muted ? '开' : '关'} · 停靠 ${cfg.dock}\n`,
+    );
+    process.stdout.write(`皮肤包: 共 ${packs.length} 个（${packs.map((p) => p.id).join(', ') || '无'}）\n`);
+    process.stdout.write(`自定义: ${userMascotsDir(ctx.dataDir)}\n`);
+    return st.state === 'error' ? 1 : 0;
+  }
+
+  if (action === 'apply') {
+    if (!asar || !fs.existsSync(asar)) {
+      process.stderr.write('没找到 app.asar（可用 ANTIGRAVITY_INSTALL 指定安装目录）\n');
+      return 1;
+    }
+    if (antigravityRunning() && !args.force) {
+      process.stderr.write('Antigravity 正在运行：先完全退出再 apply（或加 --force）\n');
+      return 1;
+    }
+    const r = applyMascotAsar(asar, {
+      hostRoot: ctx.host?.root || null,
+      dataDir: ctx.dataDir,
+      pluginAssetsDir,
+      preserveEnabled: Boolean(args._preserveEnabled),
+    });
+    if (!r.ok) {
+      process.stderr.write(`应用看板娘失败：${r.note || r.why}\n`);
+      return 1;
+    }
+    if (r.changed) {
+      try {
+        writeState(ctx.dataDir, { host: hostFingerprint(ctx.host) });
+      } catch {
+        /* ignore */
+      }
+    }
+    const nextCfg = mascotConfig(ctx.dataDir);
+    process.stdout.write(`${r.changed ? '✓' : '·'} ${r.note}\n`);
+    process.stdout.write(`当前皮肤：${nextCfg.packId}（运行中可用 agy-purge mascot use/config 或 serve 面板热切换）\n`);
+    process.stdout.write('完全退出 Antigravity 再打开生效。\n');
+    return 0;
+  }
+
+  if (action === 'revert') {
+    if (antigravityRunning() && !args.force) {
+      process.stderr.write('Antigravity 正在运行：先完全退出再 revert（或加 --force）\n');
+      return 1;
+    }
+    const r = revertMascotAsar(asar, { hostRoot: ctx.host?.root || null, dataDir: ctx.dataDir });
+    if (!r.ok) {
+      process.stderr.write(`回滚看板娘失败：${r.note || r.why}\n`);
+      return 1;
+    }
+    if (r.changed) {
+      try {
+        writeState(ctx.dataDir, { host: hostFingerprint(ctx.host) });
+      } catch {
+        /* ignore */
+      }
+    }
+    process.stdout.write(`${r.changed ? '✓' : '·'} ${r.note}\n`);
+    process.stdout.write('重启 Antigravity 生效。\n');
+    return 0;
+  }
+
+  if (action === 'list') {
+    const packs = listMascotPacks(packOpts);
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify(packs, null, 2)}\n`);
+      return 0;
+    }
+    if (!packs.length) {
+      process.stdout.write('未发现可用皮肤包。\n');
+      return 0;
+    }
+    for (const p of packs) {
+      const mark = p.id === cfg.packId ? '*' : ' ';
+      const kind = p.origin === 'user' ? '自定义' : '内置';
+      const tint = p.recolor && p.recolor !== 'none' ? ` · ${p.recolor}染色` : '';
+      process.stdout.write(`${mark} ${p.id.padEnd(16)} ${p.name} [${kind}${tint}]${p.license ? ` (${p.license})` : ''}\n`);
+    }
+    return 0;
+  }
+
+  if (action === 'use') {
+    const packId = String(args._[1] || '').trim();
+    if (!packId) {
+      process.stderr.write('用法：agy-purge mascot use <packId>\n');
+      return 2;
+    }
+    const loaded = loadMascotPack(packId, packOpts);
+    if (!loaded.ok) {
+      process.stderr.write(`切换皮肤失败：${loaded.error || packId}\n`);
+      return 1;
+    }
+    const next = saveMascotConfig(ctx.dataDir, { packId });
+    process.stdout.write(`✓ 已切换皮肤：${loaded.pack.name} (${next.packId})\n`);
+    process.stdout.write('运行中的 Antigravity 窗口将在约 2.5–5 秒内自动热同步。\n');
+    return 0;
+  }
+
+  if (action === 'import') {
+    const srcDir = String(args._[1] || '').trim();
+    if (!srcDir) {
+      process.stderr.write('用法：agy-purge mascot import <dir> [--id NAME] [--name LABEL] [--force]\n');
+      return 2;
+    }
+    const r = importMascotPack(srcDir, {
+      dataDir: ctx.dataDir,
+      id: typeof args.id === 'string' ? args.id : null,
+      name: typeof args.name === 'string' ? args.name : null,
+      force: Boolean(args.force),
+    });
+    if (!r.ok) {
+      process.stderr.write(`导入皮肤失败：${r.error}\n`);
+      return 1;
+    }
+    process.stdout.write(`✓ 已导入皮肤：${r.name} (${r.packId}) · 共 ${r.importedCount} 张图片\n`);
+    process.stdout.write(`目录：${r.destDir}\n`);
+    for (const w of r.warnings || []) process.stdout.write(`! ${w}\n`);
+    process.stdout.write(`切换到该皮肤：node bin/agy-purge.mjs mascot use ${r.packId}\n`);
+    return 0;
+  }
+
+  if (action === 'config') {
+    const patch = {};
+    let hasUpdate = false;
+    const validDocks = new Set(['bottom-right', 'bottom-left', 'top-right', 'top-left']);
+
+    if (args.enabled !== undefined) {
+      const v = parseOnOffFlag(args.enabled);
+      if (v === null) {
+        process.stderr.write('无效的 --enabled 值（支持 on/off）\n');
+        return 2;
+      }
+      patch.enabled = v;
+      hasUpdate = true;
+    }
+    if (args.hidden !== undefined) {
+      const v = parseOnOffFlag(args.hidden);
+      if (v === null) {
+        process.stderr.write('无效的 --hidden 值（支持 on/off）\n');
+        return 2;
+      }
+      patch.enabled = !v;
+      hasUpdate = true;
+    }
+    if (args.minimized !== undefined) {
+      const v = parseOnOffFlag(args.minimized);
+      if (v === null) {
+        process.stderr.write('无效的 --minimized 值（支持 on/off）\n');
+        return 2;
+      }
+      patch.minimized = v;
+      hasUpdate = true;
+    }
+    if (args.muted !== undefined) {
+      const v = parseOnOffFlag(args.muted);
+      if (v === null) {
+        process.stderr.write('无效的 --muted 值（支持 on/off）\n');
+        return 2;
+      }
+      patch.muted = v;
+      hasUpdate = true;
+    }
+    if (args.scale !== undefined) {
+      const n = Number(args.scale);
+      if (!Number.isFinite(n)) {
+        process.stderr.write('无效的 --scale 数值（范围 0.5–2.0）\n');
+        return 2;
+      }
+      patch.scale = n;
+      hasUpdate = true;
+    }
+    if (args.opacity !== undefined) {
+      const n = Number(args.opacity);
+      if (!Number.isFinite(n)) {
+        process.stderr.write('无效的 --opacity 数值（范围 0.25–1.0）\n');
+        return 2;
+      }
+      patch.opacity = n;
+      hasUpdate = true;
+    }
+    if (args.dock !== undefined) {
+      const d = String(args.dock).trim();
+      if (!validDocks.has(d)) {
+        process.stderr.write('无效的 --dock 位置（可选：bottom-right / bottom-left / top-right / top-left）\n');
+        return 2;
+      }
+      patch.dock = d;
+      hasUpdate = true;
+    }
+
+    const next = hasUpdate ? saveMascotConfig(ctx.dataDir, patch) : cfg;
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify(next, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(
+      `${hasUpdate ? '✓ 已更新看板娘配置：' : '当前看板娘配置：'}enabled=${next.enabled} · minimized=${next.minimized} · scale=${next.scale} · opacity=${next.opacity} · muted=${next.muted} · dock=${next.dock}\n`,
+    );
+    return 0;
+  }
+
+  process.stderr.write(
+    '用法：agy-purge mascot [status|apply|revert|list|use <id>|import <dir>|config [--enabled on|off] [--scale N] [--opacity N] [--muted on|off] [--hidden on|off] [--dock POS]]\n',
+  );
   return 2;
 }
 
@@ -806,6 +1101,8 @@ async function main() {
       return cmdSonar(args);
     case 'divert':
       return cmdDivert(args);
+    case 'mascot':
+      return cmdMascot(args);
     case 'freeze':
       return cmdFreeze(args, true);
     case 'unfreeze':

@@ -1,0 +1,78 @@
+{
+  "id": "doro",
+  "name": "Doro",
+  "description": "原创 MIT 许可 Q 版粉发 Doro 风格多状态矢量看板娘（支持通过 mascot import 替换为自定义图集）",
+  "author": "agy-purge contributors",
+  "license": "MIT",
+  "source": "https://github.com/Micah-Zheng/agy-purge-T",
+  "baseSize": 132,
+  "theme": {
+    "accent": "#FF7BAC",
+    "glow": "rgba(255, 123, 172, 0.38)",
+    "aura": "sakura"
+  },
+  "states": {
+    "idle": "idle.svg",
+    "greet": "greet.svg",
+    "coffee": "coffee.svg",
+    "sleep": "sleep.svg",
+    "thinking": "thinking.svg",
+    "running": "running.svg",
+    "tool": "tool.svg",
+    "success": "success.svg",
+    "alert": "alert.svg",
+    "petHead": "pet-head.svg",
+    "petBelly": "pet-belly.svg",
+    "drag": "drag.svg"
+  },
+  "lines": {
+    "greet": [
+      "Doro 来啦！今天要一起拆点什么？",
+      "满电上线，随时待命！"
+    ],
+    "idle": [
+      "乖乖蹲在角落陪你写代码…",
+      "有橘子吗？没有的话看你干活也行。"
+    ],
+    "thinking": [
+      "嗯… 这个思路好像很有意思！",
+      "小脑瓜正在疯狂检索中…"
+    ],
+    "running": [
+      "哒哒哒，键盘冒烟啦！",
+      "冲冲冲，全速输出中！"
+    ],
+    "tool": [
+      "掏出小扳手，工具执行中！",
+      "闸门放行，工具链运转正常。"
+    ],
+    "success": [
+      "耶！顺利搞定！",
+      "大成功！奖励自己一颗小橘子。"
+    ],
+    "alert": [
+      "哇！触发告警或急救啦，快看看日志！",
+      "有异常波动，我先帮你盯着。"
+    ],
+    "petHead": [
+      "嘿嘿，摸头最舒服啦～",
+      "好感度 +1，干劲满满！"
+    ],
+    "petBelly": [
+      "哼！不许偷袭软乎乎的肚子！",
+      "再戳就要鼓成河豚啦！"
+    ],
+    "drag": [
+      "呜哇！脚离地啦！",
+      "要把我搬去哪个角落呀？"
+    ],
+    "coffee": [
+      "捧杯橘子热茶歇一会～",
+      "劳逸结合，一会儿再战。"
+    ],
+    "sleep": [
+      "Zzz… 梦里全是香甜橘子…",
+      "呼… 有新任务记得拍醒我。"
+    ]
+  }
+}
