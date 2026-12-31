@@ -530,3 +530,219 @@ test('overlay 生成脚本：合法 JS 语法、不含 eval/new Function/Node �
   assert.match(src, /setPointerCapture/);
   assert.match(src, /agy-purge:mascot/);
 });
+
+test('mascot asar 完整双补丁矩阵：正反序共存/互撤/幂等/旧指纹漂移原地替换全绿', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+
+  // 场景 A：divert → mascot → revertMascot → revertDivert
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-matA-'));
+    const asarFile = path.join(dir, 'app.asar');
+    const dataDir = path.join(dir, 'data');
+    const original = buildMockAsar();
+    fs.writeFileSync(asarFile, original);
+
+    // 1) divert apply
+    asarMod.ensureAsarBackup(asarFile);
+    const dPlan = asarMod.planDivert(asarFile, 50100);
+    const o1 = asarMod.openAsar(asarFile);
+    asarMod.writeAsarAtomic(asarFile, asarMod.packAsar(o1, new Map([[dPlan.path, dPlan.override]])));
+
+    // 2) mascot apply
+    const m1 = mascot.applyMascotAsar(asarFile, { dataDir, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') });
+    assert.equal(m1.ok, true, m1.why);
+    assert.equal(m1.changed, true);
+    assert.deepEqual(fs.readFileSync(asarMod.asarBackupPath(asarFile)), original, '原版备份字节不可被污染');
+
+    const stBoth = asarMod.asarPatchState(asarFile);
+    assert.equal(stBoth.divert.local, true);
+    assert.equal(stBoth.mascot.applied, true);
+    assert.equal(mascot.statusMascotAsar(asarFile).state, 'applied');
+
+    // 3) 幂等重跑
+    const m2 = mascot.applyMascotAsar(asarFile, { dataDir, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') });
+    assert.equal(m2.ok, true);
+    assert.equal(m2.changed, false, '重复 apply 应严格幂等');
+
+    // 4) 先撤 mascot → divert 仍完好且 .bak 仍保留
+    const rm = mascot.revertMascotAsar(asarFile, { dataDir });
+    assert.equal(rm.ok, true, rm.why);
+    assert.equal(rm.mode, 'surgical');
+    assert.equal(asarMod.asarPatchState(asarFile).divert.local, true);
+    assert.equal(asarMod.asarPatchState(asarFile).mascot.applied, false);
+    assert.equal(fs.existsSync(asarMod.asarBackupPath(asarFile)), true);
+    assert.equal(mascot.mascotConfig(dataDir).applied, false);
+
+    // 5) 再撤 divert → 完整还原原版且清理 .bak
+    const rd = asarMod.revertDivertAsar(asarFile);
+    assert.equal(rd.ok, true);
+    assert.equal(rd.mode, 'backup');
+    assert.deepEqual(fs.readFileSync(asarFile), original);
+    assert.equal(fs.existsSync(asarMod.asarBackupPath(asarFile)), false);
+  }
+
+  // 场景 B：mascot → divert → revertDivert → revertMascot + 旧指纹漂移原地替换
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-matB-'));
+    const asarFile = path.join(dir, 'app.asar');
+    const dataDir = path.join(dir, 'data');
+    const original = buildMockAsar();
+    fs.writeFileSync(asarFile, original);
+
+    // 模拟旧版指纹标记块 → 应检出 drift，并原地替换而非重复拼接
+    const o0 = asarMod.openAsar(asarFile);
+    const ipcOld = `${asarMod.readEntry(o0, '/dist/ipcHandlers.js').toString('utf8')}\n${asarMod.MASCOT_IPC_START_PREFIX}000000000000 */\n(() => {})();\n${asarMod.MASCOT_IPC_END}\n`;
+    const preOld = `${asarMod.readEntry(o0, '/dist/preload.js').toString('utf8')}\n${asarMod.MASCOT_PRELOAD_START_PREFIX}000000000000 */\n(() => {})();\n${asarMod.MASCOT_PRELOAD_END}\n`;
+    asarMod.writeAsarAtomic(
+      asarFile,
+      asarMod.packAsar(
+        o0,
+        new Map([
+          ['/dist/ipcHandlers.js', Buffer.from(ipcOld, 'utf8')],
+          ['/dist/preload.js', Buffer.from(preOld, 'utf8')],
+        ]),
+      ),
+    );
+    assert.equal(mascot.statusMascotAsar(asarFile).state, 'drift');
+
+    const upgraded = mascot.applyMascotAsar(asarFile, { dataDir, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') });
+    assert.equal(upgraded.ok, true, upgraded.why);
+    assert.equal(upgraded.changed, true);
+    const afterUp = asarMod.openAsar(asarFile);
+    const ipcText = asarMod.readEntry(afterUp, '/dist/ipcHandlers.js').toString('utf8');
+    assert.equal(ipcText.split(asarMod.MASCOT_IPC_START_PREFIX).length - 1, 1, '旧块必须原地替换而非重复追加');
+    assert.equal(mascot.statusMascotAsar(asarFile).state, 'applied');
+
+    // 再叠加 divert，然后先撤 divert 保留 mascot，最后撤 mascot
+    const dPlan = asarMod.planDivert(asarFile, 50100);
+    asarMod.writeAsarAtomic(asarFile, asarMod.packAsar(afterUp, new Map([[dPlan.path, dPlan.override]])));
+    const rd = asarMod.revertDivertAsar(asarFile);
+    assert.equal(rd.ok, true);
+    assert.equal(asarMod.asarPatchState(asarFile).mascot.applied, true);
+    const rm = mascot.revertMascotAsar(asarFile, { dataDir });
+    assert.equal(rm.ok, true);
+    assert.equal(asarMod.asarPatchState(asarFile).clean, true);
+  }
+});
+
+test('mascot IPC 生成代码沙箱实测：fail-closed、init、select-pack、save-config 白名单与截断 JSONL 容错', async () => {
+  const vm = await import('node:vm');
+  const { createRequire } = await import('node:module');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mipc-'));
+  const dataDir = path.join(base, 'data');
+  const cfgRoot = path.join(base, 'gemini', 'config');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(cfgRoot, { recursive: true });
+
+  const { code } = mascot.buildMascotIpcSnippet();
+  const handlers = new Map();
+  const realRequire = createRequire(import.meta.url);
+  const fakeRequire = (id) => {
+    if (id === 'electron') {
+      return {
+        ipcMain: {
+          handle: (ch, fn) => handlers.set(ch, fn),
+          removeHandler: (ch) => handlers.delete(ch),
+        },
+      };
+    }
+    return realRequire(id);
+  };
+  const sandbox = {
+    require: fakeRequire,
+    process: {
+      ...process,
+      env: {
+        ...process.env,
+        AGY_PURGE_DATA: dataDir,
+        ANTIGRAVITY_CONFIG_DIR: cfgRoot,
+      },
+    },
+    globalThis: {},
+    Buffer,
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    RegExp,
+    Error,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(code, sandbox);
+  const handler = handlers.get('agy-purge:mascot');
+  assert.equal(typeof handler, 'function', 'IPC 生成代码必须注册 agy-purge:mascot');
+
+  // 1) 缺 mascot.json → 严格 fail-closed
+  const rMissing = await handler({}, { op: 'init' });
+  assert.equal(rMissing.ok, true);
+  assert.equal(rMissing.enabled, false, '缺失 mascot.json 必须 fail-closed');
+
+  // 2) 损坏 mascot.json → 严格 fail-closed 且不抛错
+  fs.writeFileSync(mascot.mascotConfigPath(dataDir), '{ broken json', 'utf8');
+  const rCorrupt = await handler({}, { op: 'init' });
+  assert.equal(rCorrupt.ok, true);
+  assert.equal(rCorrupt.enabled, false, '损坏 mascot.json 必须 fail-closed');
+
+  // 3) applied: false → fail-closed
+  mascot.saveMascotConfig(dataDir, { applied: false, enabled: true, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') }, { allowSystem: true });
+  const rNotApplied = await handler({}, { op: 'init' });
+  assert.equal(rNotApplied.enabled, false, 'applied=false 时必须 fail-closed');
+
+  // 4) applied: true, enabled: true → 正常返回皮肤与资产
+  mascot.saveMascotConfig(dataDir, { applied: true, enabled: true, pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') }, { allowSystem: true });
+  const rInit = await handler({}, { op: 'init' });
+  assert.equal(rInit.ok, true);
+  assert.equal(rInit.enabled, true);
+  assert.equal(rInit.activePack.id, 'whale');
+  assert.match(rInit.assets.idle, /^data:image\/webp;base64,/);
+  assert.ok(rInit.packs.some((p) => p.id === 'doro'));
+
+  // 5) select-pack 切换到 doro
+  const rSel = await handler({}, { op: 'select-pack', packId: 'doro' });
+  assert.equal(rSel.ok, true);
+  assert.equal(rSel.activePack.id, 'doro');
+  assert.match(rSel.assets.idle, /^data:image\/svg\+xml;base64,/);
+
+  // 6) save-config 仅写入白名单字段，不覆盖 applied/pluginAssetsDir，且更新 configSig
+  const rSave = await handler({}, { op: 'save-config', patch: { applied: false, pluginAssetsDir: '/hack', scale: 1.25, muted: true } });
+  assert.equal(rSave.ok, true);
+  assert.equal(rSave.config.applied, true, 'IPC save-config 不允许覆写 applied');
+  assert.equal(rSave.config.scale, 1.25);
+  assert.equal(rSave.config.muted, true);
+  assert.ok(typeof rSave.configSig === 'string' && rSave.configSig.length > 0);
+
+  // 7) status 尾 4KB 读取：包含首行残缺 JSONL 与合法行，必须跳过坏行返回合法事件
+  const logDir = path.join(dataDir, 'log');
+  fs.mkdirSync(logDir, { recursive: true });
+  const pad = 'x'.repeat(4500);
+  const evTs = new Date().toISOString();
+  fs.writeFileSync(
+    path.join(logDir, 'events.jsonl'),
+    `${pad}\n{"broken":true\n${JSON.stringify({ ts: evTs, event: 'PostInvocation:heal', modelName: 'gemini-4-neon' })}\n`,
+    'utf8',
+  );
+  const rSt = await handler({}, { op: 'status' });
+  assert.equal(rSt.ok, true);
+  assert.equal(rSt.enabled, true);
+  assert.ok(rSt.recentEvents.some((e) => e.event === 'PostInvocation:heal' && e.ts === evTs));
+});
+
+test('mascot Preload 生成块：语法合法、含起止标记且不引用 Node 内置模块', async () => {
+  const vm = await import('node:vm');
+  const mascot = await import('../lib/mascot.mjs');
+  const { code, hash } = mascot.buildMascotPreloadSnippet();
+  assert.match(hash, /^[a-f0-9]{12}$/);
+  assert.ok(code.startsWith(`${asarMod.MASCOT_PRELOAD_START_PREFIX}${hash} */`));
+  assert.ok(code.trimEnd().endsWith(asarMod.MASCOT_PRELOAD_END));
+  assert.doesNotThrow(() => new vm.Script(code));
+  assert.doesNotMatch(code, /require\s*\(\s*['"](?:node:)?(?:fs|path|os|child_process)['"]\s*\)/);
+});
