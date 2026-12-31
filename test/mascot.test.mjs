@@ -1561,3 +1561,161 @@ test('回归(Important #11 & #12)：皮肤元信息校验排除非图片/目录�
   assert.equal(rWriteFail.ok, false, 'IPC save-config 写盘失败时绝不能静默返回 ok=true');
   assert.equal(rWriteFail.error, 'write-failed');
 });
+
+test('Gemini 染色引擎：recolorRgbaBuffer 仅染蓝系像素并保持肤色/纯白/金边/透明像素逐字节不变', async () => {
+  const overlay = await import('../lib/mascot-overlay.mjs');
+  assert.equal(typeof overlay.recolorRgbaBuffer, 'function', '需导出 recolorRgbaBuffer 纯函数');
+
+  // 4x2 测试画布：涵盖蓝系(左上/右下)、暖桃肤色、纯白蕾丝、暖金花边、全透明蓝像素
+  const width = 4;
+  const height = 2;
+  const src = new Uint8ClampedArray([
+    // row 0: (0,0) 钴蓝发丝, (1,0) 暖桃肤色, (2,0) 纯白蕾丝, (3,0) 暖金花边
+    30, 100, 225, 255,
+    250, 215, 195, 255,
+    248, 250, 252, 255,
+    210, 165, 85, 255,
+    // row 1: (0,1) 透明蓝像素, (1,1) 深海蓝裙摆, (2,1) 淡粉腮红, (3,1) 右下鲸尾蓝
+    20, 80, 240, 0,
+    28, 62, 148, 255,
+    245, 175, 170, 255,
+    36, 96, 215, 255,
+  ]);
+
+  const out = new Uint8ClampedArray(src);
+  overlay.recolorRgbaBuffer(out, width, height, 'gemini');
+
+  // 暖桃肤色 (1,0)、纯白蕾丝 (2,0)、暖金花边 (3,0)、腮红 (2,1) 与透明像素 (0,1) 必须逐字节保留
+  for (const idx of [1, 2, 3, 4, 6]) {
+    const o = idx * 4;
+    assert.deepEqual(
+      [out[o], out[o + 1], out[o + 2], out[o + 3]],
+      [src[o], src[o + 1], src[o + 2], src[o + 3]],
+      `非蓝系或透明像素 #${idx} 不得被染色偏移`,
+    );
+  }
+
+  // 右下鲸尾蓝 (3,1) 必须向 Gemini 紫/玫红偏移（R 通道明显抬升）
+  const tailOffset = 7 * 4;
+  assert.ok(out[tailOffset] > src[tailOffset] + 80, `右下鲸尾应染成 Gemini 紫玫色，实际 RGB=${out.slice(tailOffset, tailOffset + 3)}`);
+  assert.equal(out[tailOffset + 3], 255);
+
+  // 左上发丝 (0,0) 应保持 Gemini 亮蓝/蓝紫过渡且与右下鲸尾形成空间渐变
+  const topOffset = 0;
+  assert.ok(out[topOffset + 2] >= 180, '左上发丝应维持 Gemini 星辉蓝基调');
+  assert.ok(out[tailOffset] > out[topOffset] + 30, '左上到右下应形成蓝→紫→玫红空间渐变');
+
+  // 其余预设（sakura/cyber/gold）同样只染蓝系、保肤色
+  for (const preset of ['sakura', 'cyber', 'gold']) {
+    const buf = new Uint8ClampedArray(src);
+    overlay.recolorRgbaBuffer(buf, width, height, preset);
+    assert.deepEqual([...buf.slice(4, 8)], [...src.slice(4, 8)], `${preset} 预设不得偏移肤色`);
+    assert.notDeepEqual([...buf.slice(28, 31)], [...src.slice(28, 31)], `${preset} 预设必须改变蓝系像素`);
+  }
+});
+
+test('basePack 继承与 whale-gemini 内置皮肤：零图重复继承 whale 全部 12 态、携带 Gemini 主题与染色，且拦截循环继承', async () => {
+  const vm = await import('node:vm');
+  const { createRequire } = await import('node:module');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mbase-'));
+  const cfgRoot = path.join(dataDir, 'cfg');
+  fs.mkdirSync(cfgRoot, { recursive: true });
+
+  // 1) whale-gemini 内置皮肤包清单完整且不复制 .webp 二进制
+  const gemDir = path.join(REPO_ROOT, 'assets', 'mascots', 'whale-gemini');
+  assert.equal(fs.existsSync(path.join(gemDir, 'manifest.json')), true, '缺少 assets/mascots/whale-gemini/manifest.json');
+  const gemFiles = fs.readdirSync(gemDir);
+  assert.deepEqual(gemFiles, ['manifest.json'], 'whale-gemini 应通过 basePack 继承 whale，不重复存 .webp');
+
+  const packs = mascot.listMascotPacks({ dataDir, repoRoot: REPO_ROOT });
+  const gemMeta = packs.find((p) => p.id === 'whale-gemini');
+  assert.ok(gemMeta, 'listMascotPacks 应包含 whale-gemini');
+  assert.equal(gemMeta.basePack, 'whale');
+  assert.equal(gemMeta.recolor, 'gemini');
+  assert.equal(gemMeta.stateCount, 12);
+  assert.equal(gemMeta.theme?.aura, 'gemini');
+
+  const loaded = mascot.loadMascotPack('whale-gemini', { dataDir, repoRoot: REPO_ROOT });
+  assert.equal(loaded.ok, true, loaded.error);
+  assert.equal(loaded.pack.recolor, 'gemini');
+  assert.equal(loaded.pack.theme?.aura, 'gemini');
+  for (const st of REQUIRED_STATES) {
+    assert.match(loaded.assets[st], /^data:image\/webp;base64,/, `whale-gemini 应继承状态 ${st}`);
+  }
+
+  // 2) 用户派生皮肤：继承 whale 同时仅覆写 idle.svg
+  const userDerived = path.join(mascot.userMascotsDir(dataDir), 'whale-sakura');
+  fs.mkdirSync(userDerived, { recursive: true });
+  fs.writeFileSync(path.join(userDerived, 'custom-idle.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>', 'utf8');
+  fs.writeFileSync(
+    path.join(userDerived, 'manifest.json'),
+    JSON.stringify({
+      id: 'whale-sakura',
+      name: '樱花鲸鱼娘',
+      basePack: 'whale',
+      recolor: 'sakura',
+      states: { idle: 'custom-idle.svg' },
+      theme: { accent: '#FF7BAC', aura: 'sakura' },
+    }),
+    'utf8',
+  );
+  const loadedDerived = mascot.loadMascotPack('whale-sakura', { dataDir, repoRoot: REPO_ROOT });
+  assert.equal(loadedDerived.ok, true, loadedDerived.error);
+  assert.match(loadedDerived.assets.idle, /^data:image\/svg\+xml;base64,/, '派生包本地状态应覆盖 basePack');
+  assert.match(loadedDerived.assets.greet, /^data:image\/webp;base64,/, '其余状态应继承自 whale');
+  assert.equal(loadedDerived.pack.recolor, 'sakura');
+
+  // 3) 循环继承 A -> B -> A 必须安全拒绝、不得死循环
+  const cycA = path.join(mascot.userMascotsDir(dataDir), 'cyc-a');
+  const cycB = path.join(mascot.userMascotsDir(dataDir), 'cyc-b');
+  fs.mkdirSync(cycA, { recursive: true });
+  fs.mkdirSync(cycB, { recursive: true });
+  fs.writeFileSync(path.join(cycA, 'manifest.json'), JSON.stringify({ id: 'cyc-a', name: 'A', basePack: 'cyc-b' }));
+  fs.writeFileSync(path.join(cycB, 'manifest.json'), JSON.stringify({ id: 'cyc-b', name: 'B', basePack: 'cyc-a' }));
+  assert.equal(mascot.listMascotPacks({ dataDir, repoRoot: REPO_ROOT }).some((p) => p.id === 'cyc-a'), false);
+  assert.equal(mascot.loadMascotPack('cyc-a', { dataDir, repoRoot: REPO_ROOT }).ok, false);
+
+  // 4) 主进程 IPC 沙箱也能解析并切换 whale-gemini，返回 recolor/theme 与 12 态资产
+  const { code } = mascot.buildMascotIpcSnippet();
+  const handlers = new Map();
+  const realRequire = createRequire(import.meta.url);
+  const sandbox = {
+    require: (id) =>
+      id === 'electron'
+        ? { ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), removeHandler: (ch) => handlers.delete(ch) } }
+        : realRequire(id),
+    process: { ...process, env: { ...process.env, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_CONFIG_DIR: cfgRoot } },
+    globalThis: {},
+    Buffer,
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    RegExp,
+    Error,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(code, sandbox);
+  const handler = handlers.get('agy-purge:mascot');
+  mascot.saveMascotConfig(
+    dataDir,
+    { applied: true, enabled: true, packId: 'whale-gemini', pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') },
+    { allowSystem: true },
+  );
+  const rInit = await handler({}, { op: 'init' });
+  assert.equal(rInit.ok, true);
+  assert.equal(rInit.activePack?.id, 'whale-gemini');
+  assert.equal(rInit.activePack?.recolor, 'gemini');
+  assert.equal(rInit.activePack?.theme?.aura, 'gemini');
+  assert.match(rInit.assets?.idle, /^data:image\/webp;base64,/);
+  assert.ok(rInit.packs.some((p) => p.id === 'whale-gemini' && p.recolor === 'gemini'));
+});

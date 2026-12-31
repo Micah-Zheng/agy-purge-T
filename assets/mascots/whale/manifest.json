@@ -7,6 +7,11 @@
   "source": "https://github.com/Sutera-Diffusus/dsh-whale-musume",
   "sourceCommit": "ab40261107d4d1701aeec02a96f27ddfa20c5533",
   "baseSize": 136,
+  "theme": {
+    "accent": "#58A6FF",
+    "glow": "rgba(88, 166, 255, 0.34)",
+    "aura": "none"
+  },
   "states": {
     "idle": "idle.webp",
     "greet": "greet.webp",

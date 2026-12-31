@@ -6,6 +6,11 @@
   "license": "MIT",
   "source": "https://github.com/Micah-Zheng/agy-purge-T",
   "baseSize": 132,
+  "theme": {
+    "accent": "#FF7BAC",
+    "glow": "rgba(255, 123, 172, 0.38)",
+    "aura": "sakura"
+  },
   "states": {
     "idle": "idle.svg",
     "greet": "greet.svg",
