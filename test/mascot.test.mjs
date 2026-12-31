@@ -1129,3 +1129,435 @@ test('CLI install：--no-host-layers --mascot 跳过宿主写盘并给出提示'
   assert.match(r.stdout, /--no-host-layers/);
   assert.match(r.stdout, /看板娘|mascot/);
 });
+
+/* -------------------------------------------------- 审查发现回归测试（Critical #1-#3 & Important #4-#12） */
+
+test('回归(Critical #1 & Important #9)：损坏的 app.asar 或损坏的 .bak 不得误判 clean、不得删原版备份、不得砖化宿主，失败回滚不提前改写 applied', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-c1-'));
+  const dataDir = path.join(tmp, 'data');
+  const asarFile = path.join(tmp, 'app.asar');
+  const bakFile = asarMod.asarBackupPath(asarFile);
+  const original = buildMockAsar();
+
+  // 1) 损坏的 app.asar 必须返回 valid: false, clean: false，且 revert 失败时不删已存在的原版 .bak、不提前把 mascot.json 改成 applied=false
+  fs.writeFileSync(asarFile, Buffer.from('not-a-valid-asar-truncated'));
+  fs.writeFileSync(bakFile, original);
+  mascot.saveMascotConfig(dataDir, { applied: true, enabled: true }, { allowSystem: true });
+
+  const stBad = asarMod.asarPatchState(asarFile);
+  assert.equal(stBad.valid, false, '损坏的 app.asar 必须标记 valid=false');
+  assert.equal(stBad.clean, false, '损坏的 app.asar 绝不能被判定为 clean=true');
+
+  const rmBad = mascot.revertMascotAsar(asarFile, { dataDir });
+  assert.equal(rmBad.ok, false, '损坏的 app.asar 回滚必须失败');
+  assert.equal(fs.existsSync(bakFile), true, '回滚失败时绝不能删除原版备份 .bak');
+  assert.deepEqual(fs.readFileSync(bakFile), original);
+  assert.equal(mascot.mascotConfig(dataDir).applied, true, '回滚失败时不得提前将 mascot.json 改为 applied=false');
+
+  const rdBad = asarMod.revertDivertAsar(asarFile);
+  assert.equal(rdBad.ok, false, '损坏的 app.asar divert 回滚必须失败');
+  assert.equal(fs.existsSync(bakFile), true, 'divert 回滚失败时绝不能删除原版备份 .bak');
+
+  // 2) 损坏的 .bak 不能覆盖正常的已打补丁 app.asar，必须退化为外科剥离且保留有效 asar
+  fs.writeFileSync(asarFile, original);
+  fs.rmSync(bakFile, { force: true });
+  const rApp = mascot.applyMascotAsar(asarFile, { dataDir });
+  assert.equal(rApp.ok, true);
+  // 模拟中断拷贝导致 .bak 损坏
+  fs.writeFileSync(bakFile, Buffer.from('corrupt-backup-bytes'));
+  assert.equal(asarMod.asarPatchState(bakFile).clean, false, '损坏的 .bak 绝不能判定为 clean');
+
+  const rmWithBadBak = mascot.revertMascotAsar(asarFile, { dataDir });
+  assert.equal(rmWithBadBak.ok, true, rmWithBadBak.note);
+  assert.equal(rmWithBadBak.mode, 'surgical', '损坏 .bak 时必须走外科剥离而非盲目覆盖');
+  const stRestored = asarMod.asarPatchState(asarFile);
+  assert.equal(stRestored.valid, true, '外科剥离后的 app.asar 必须合法可读');
+  assert.equal(stRestored.mascot.applied, false);
+  assert.equal(mascot.mascotConfig(dataDir).applied, false, '回滚成功后才将 applied 置为 false');
+});
+
+test('回归(Critical #2 & Important #12)：importMascotPack 禁止源目录与目标目录重叠并防删图；校验超长 ID 与 8MB 整包上限', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-c2-'));
+  const dataDir = path.join(tmp, 'data');
+
+  // 1) sourceDir === destDir 搭配 force: true 必须拒绝且保留原图
+  const sameDir = path.join(mascot.userMascotsDir(dataDir), 'self-pack');
+  fs.mkdirSync(sameDir, { recursive: true });
+  const origSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"/>';
+  fs.writeFileSync(path.join(sameDir, 'idle.svg'), origSvg, 'utf8');
+  const rSelf = mascot.importMascotPack(sameDir, { dataDir, id: 'self-pack', force: true });
+  assert.equal(rSelf.ok, false, '源目录与目标目录相同时必须拒绝导入');
+  assert.equal(fs.existsSync(path.join(sameDir, 'idle.svg')), true, '拒绝重叠导入后必须完整保留原图');
+  assert.equal(fs.readFileSync(path.join(sameDir, 'idle.svg'), 'utf8'), origSvg);
+
+  // 2) destDir 是 sourceDir 的祖先目录时也必须拒绝且保留原图
+  const childSrc = path.join(sameDir, 'sub');
+  fs.mkdirSync(childSrc, { recursive: true });
+  fs.writeFileSync(path.join(childSrc, 'idle.svg'), origSvg, 'utf8');
+  const rNested = mascot.importMascotPack(childSrc, { dataDir, id: 'self-pack', force: true });
+  assert.equal(rNested.ok, false, '目标目录为源目录祖先时必须拒绝导入');
+  assert.equal(fs.existsSync(path.join(childSrc, 'idle.svg')), true);
+
+  // 3) 超长 packId（>48 字符）拒绝
+  const longId = 'a'.repeat(49);
+  assert.equal(mascot.isValidPackId(longId), false);
+  const rLong = mascot.importMascotPack(tmp, { dataDir, id: longId });
+  assert.equal(rLong.ok, false);
+
+  // 4) 整包体积上限 MAX_PACK_BYTES (8MB)：5 张各 1.8MB 图片（共 9MB）在 import 与 load 均跳过超额图并记录 warnings
+  const bigSrc = path.join(tmp, 'big-pack-src');
+  fs.mkdirSync(bigSrc, { recursive: true });
+  const chunk = Buffer.alloc(1800 * 1024, 0x41);
+  for (let i = 1; i <= 5; i += 1) {
+    fs.writeFileSync(path.join(bigSrc, `s${i}.png`), chunk);
+  }
+  const rBigImp = mascot.importMascotPack(bigSrc, { dataDir, id: 'big-imp' });
+  assert.equal(rBigImp.ok, true);
+  assert.ok(rBigImp.warnings.length >= 1, 'importMascotPack 超出 8MB 上限必须产生 warnings');
+  assert.equal(rBigImp.importedCount, 4, '8MB 上限下 1.8MB*5 只能导入前 4 张');
+  assert.equal(Object.keys(rBigImp.states).length, 4, '导入后的状态映射也应只包含前 4 张');
+
+  // 直接构造含 5 张 1.8MB 图的皮肤包测试 loadMascotPack 的 8MB 上限
+  const bigLoadDir = path.join(mascot.userMascotsDir(dataDir), 'big-load');
+  fs.mkdirSync(bigLoadDir, { recursive: true });
+  const stMap = {};
+  const keys = ['idle', 'greet', 'thinking', 'running', 'tool'];
+  for (let i = 0; i < keys.length; i += 1) {
+    const fn = `f${i}.png`;
+    fs.writeFileSync(path.join(bigLoadDir, fn), chunk);
+    stMap[keys[i]] = fn;
+  }
+  fs.writeFileSync(path.join(bigLoadDir, 'manifest.json'), JSON.stringify({ id: 'big-load', name: 'Big', states: stMap }));
+  const rBigLoad = mascot.loadMascotPack('big-load', { dataDir });
+  assert.equal(rBigLoad.ok, true);
+  assert.equal(Object.keys(rBigLoad.assets).length, 4, 'loadMascotPack 超出 8MB 上限必须跳过第 5 张');
+  assert.ok(rBigLoad.warnings.some((w) => /整包上限/.test(w)));
+});
+
+test('回归(Critical #3)：无 divert.json 的仅看板娘用户执行 reanchor 不得误启用 divert', async () => {
+  const { ensureAnchors } = await import('../lib/reanchor.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-c3-'));
+  const dataDir = path.join(tmp, 'data');
+  const hostRoot = path.join(tmp, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  const asarFile = path.join(resDir, 'app.asar');
+  fs.writeFileSync(asarFile, buildMockAsar());
+  fs.writeFileSync(path.join(resDir, 'app-update.yml'), 'provider: generic\nurl: https://example.com\n');
+
+  // 仅启用看板娘，从未创建 divert.json（模拟 install --no-host-layers + mascot apply）
+  mascot.saveMascotConfig(dataDir, { applied: true, enabled: true, packId: 'whale' }, { allowSystem: true });
+  assert.equal(fs.existsSync(path.join(dataDir, 'divert.json')), false);
+
+  const ctx = {
+    dataDir,
+    installDir: tmp,
+    repoRoot: REPO_ROOT,
+    host: { root: hostRoot, asar: asarFile, product: null, version: '2.43.0' },
+  };
+  const r = ensureAnchors(ctx, { port: 50100 });
+  assert.equal(r.ok, true, r.notes?.join(' | '));
+  const st = asarMod.asarPatchState(asarFile);
+  assert.equal(st.mascot.applied, true, '看板娘必须被重锚');
+  assert.equal(st.divert.local, false, '无 divert.json 的仅看板娘用户绝不能被误开 divert');
+  assert.equal(fs.existsSync(path.join(dataDir, 'divert.json')), false, '不得凭空创建 divert.json');
+});
+
+test('回归(Important #4)：computeMascotState 同批次含 PostInvocation:heal 与更新的 Stop:NO_TOOL_CALL 时不得吞掉 alert', async () => {
+  const { computeMascotState } = await import('../lib/mascot-overlay.mjs');
+  const now = Date.parse('2026-12-31T10:00:10.000Z');
+  const events = [
+    { ts: '2026-12-31T10:00:08.000Z', event: 'PostInvocation:heal' },
+    { ts: '2026-12-31T10:00:09.000Z', event: 'Stop:NO_TOOL_CALL' },
+  ];
+  const r = computeMascotState({
+    now,
+    events,
+    seenEventTs: '2026-12-31T10:00:05.000Z',
+    idleMs: 0,
+  });
+  assert.equal(r.state, 'alert', 'alert 优先级高于 success，不得因 Stop:NO_TOOL_CALL 更新而被吞掉');
+  assert.equal(r.bubbleEvent, 'alert');
+  assert.equal(r.seenEventTs, '2026-12-31T10:00:09.000Z');
+});
+
+test('回归(Important #5)：isDarkThemeFromBg 在 <html> 透明背景时正确回退到 <body> 浅色背景而非误判暗色', async () => {
+  const { isDarkThemeFromBg } = await import('../lib/mascot-overlay.mjs');
+  assert.equal(typeof isDarkThemeFromBg, 'function', '需导出 isDarkThemeFromBg 供单元测试与 preload 复用');
+  assert.equal(isDarkThemeFromBg('rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)', false), false, '透明 html + 白色 body 应判为浅色');
+  assert.equal(isDarkThemeFromBg('transparent', 'rgb(248, 250, 252)', true), false, 'transparent html + 浅色 body 应判为浅色');
+  assert.equal(isDarkThemeFromBg('rgba(0, 0, 0, 0)', 'rgb(20, 22, 28)', false), true, '透明 html + 深色 body 应判为暗色');
+  assert.equal(isDarkThemeFromBg('rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', false), false, '均透明时应回退到 prefersDark=false');
+  assert.equal(isDarkThemeFromBg('rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', true), true, '均透明时应回退到 prefersDark=true');
+});
+
+test('回归(Important #6)：注入 IIFE 带前导分号防 ASI 隐患，且块替换对 $& 特殊字符安全', async () => {
+  const vm = await import('node:vm');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const ipcSnip = mascot.buildMascotIpcSnippet();
+  const preSnip = mascot.buildMascotPreloadSnippet();
+  assert.match(ipcSnip.code, /\n;\(\(\) => \{/, 'IPC IIFE 必须带前导分号避免 ASI 误调用前一条语句');
+  assert.match(preSnip.code, /\n;\(\(\) => \{/, 'Preload IIFE 必须带前导分号避免 ASI 误调用前一条语句');
+
+  // 无尾分号的宿主文件追加 IPC 后在 vm 中执行，前一条标识符不得被当作函数调用
+  const hostNoSemi = 'const tailVal = 42\n';
+  const combined = `${hostNoSemi}\n${ipcSnip.code}\n`;
+  let threw = false;
+  try {
+    vm.runInNewContext(combined, {
+      require: () => ({}),
+      globalThis: {},
+      process,
+      Buffer,
+      Set,
+      Map,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      JSON,
+      Math,
+      Date,
+      RegExp,
+      Error,
+    });
+  } catch {
+    threw = true;
+  }
+  assert.equal(threw, false, '追加到无尾分号语句后不得触发 TypeError: tailVal is not a function');
+});
+
+test('回归(Important #7)：用户隐藏看板娘（enabled=false）后运行普通 install 保持隐藏，显式 install --mascot 才重新显示', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-i7-'));
+  const gemini = path.join(base, 'gemini');
+  const cfgRoot = path.join(gemini, 'config');
+  const dataDir = path.join(base, 'data');
+  const hostRoot = path.join(base, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  const fakeAppData = path.join(base, 'appdata');
+  fs.mkdirSync(cfgRoot, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  fs.mkdirSync(fakeAppData, { recursive: true });
+  fs.writeFileSync(path.join(resDir, 'app.asar'), buildMockAsar());
+  const port = String(53000 + Math.floor(Math.random() * 4000));
+
+  const env = {
+    AGY_PURGE_GEMINI_DIR: gemini,
+    AGY_PURGE_DATA: dataDir,
+    ANTIGRAVITY_INSTALL: hostRoot,
+    APPDATA: fakeAppData,
+    LOCALAPPDATA: fakeAppData,
+  };
+
+  try {
+    // 用户已启用挂钩但手动隐藏了看板娘
+    mascot.saveMascotConfig(dataDir, { applied: true, enabled: false, packId: 'doro' }, { allowSystem: true });
+    const rPlain = await runCli(['install', '--force', '--port', port, '--root', cfgRoot], env);
+    assert.equal(rPlain.status, 0, rPlain.stderr || rPlain.stdout);
+    const cAfterPlain = mascot.mascotConfig(dataDir);
+    assert.equal(cAfterPlain.applied, true);
+    assert.equal(cAfterPlain.enabled, false, '普通 install 自动重挂看板娘时不得强行把用户隐藏状态改为显示');
+
+    // 显式传 --mascot 才重新显示
+    const rExplicit = await runCli(['install', '--force', '--mascot', '--port', port, '--root', cfgRoot], env);
+    assert.equal(rExplicit.status, 0, rExplicit.stderr || rExplicit.stdout);
+    assert.equal(mascot.mascotConfig(dataDir).enabled, true, '显式 install --mascot 应启用显示');
+  } finally {
+    await runCli(['divert', 'stop', '--root', cfgRoot], env);
+  }
+});
+
+test('回归(Important #8)：serve 面板透明度下拉框默认选中 96% 且兼容 CLI 自定义缩放/透明度值', async () => {
+  const { startServer } = await import('../lib/server.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-i8-'));
+  const gemini = path.join(base, 'gemini');
+  const dataDir = path.join(base, 'data');
+  const root = path.join(gemini, 'config');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  await withTempEnv(
+    { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_CONFIG_DIR: undefined, GEMINI_CONFIG_DIR: undefined, PLUGIN_DATA: undefined, ANTIGRAVITY_INSTALL: path.join(base, 'no-host') },
+    async () => {
+      const srv = await startServer({ root, port: 0 });
+      const baseUrl = `http://127.0.0.1:${srv.server.address().port}`;
+      try {
+        // 默认 opacity=0.96 必须匹配到 selected option
+        const htmlDefault = await (await fetch(`${baseUrl}/`)).text();
+        assert.match(htmlDefault, /<option value="0\.96"\s+selected>/, '默认透明度 0.96 必须在下拉框中默认选中');
+
+        // 自定义值 scale=1.15, opacity=0.95 也必须渲染为 selected option
+        mascot.saveMascotConfig(dataDir, { scale: 1.15, opacity: 0.95 });
+        const htmlCustom = await (await fetch(`${baseUrl}/`)).text();
+        assert.match(htmlCustom, /<option value="1\.15"\s+selected>/, '自定义缩放 1.15 必须选中');
+        assert.match(htmlCustom, /<option value="0\.95"\s+selected>/, '自定义透明度 0.95 必须选中');
+      } finally {
+        await new Promise((r) => srv.server.close(r));
+      }
+    },
+  );
+});
+
+test('回归(Important #10)：doctor 对损坏的 mascot.json 报告 fail 而非 pass 未启用', async () => {
+  const { runDoctor } = await import('../lib/doctor.mjs');
+  const { buildContext } = await import('../lib/install.mjs');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-i10-'));
+  const gemini = path.join(tmp, 'gemini');
+  const dataDir = path.join(tmp, 'data');
+  fs.mkdirSync(path.join(gemini, 'config'), { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(mascot.mascotConfigPath(dataDir), '{ not valid json', 'utf8');
+
+  await withTempEnv(
+    { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_CONFIG_DIR: undefined, GEMINI_CONFIG_DIR: undefined, PLUGIN_DATA: undefined, ANTIGRAVITY_INSTALL: path.join(tmp, 'no-host') },
+    async () => {
+      const ctx = buildContext({ root: path.join(gemini, 'config') });
+      const rep = runDoctor(ctx, { selfTest: false });
+      const m = rep.checks.find((c) => c.id === 'mascot');
+      assert.ok(m);
+      assert.equal(m.state, 'fail', '损坏的 mascot.json 必须报 fail 而非 pass');
+    },
+  );
+});
+
+test('回归(Important #11 & #12)：皮肤元信息校验排除非图片/目录，IPC 拦截恶意越界清单且不吞写盘错误', async () => {
+  const vm = await import('node:vm');
+  const { createRequire } = await import('node:module');
+  const mascot = await import('../lib/mascot.mjs');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-i11-'));
+  const dataDir = path.join(base, 'data');
+  const cfgRoot = path.join(base, 'gemini', 'config');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(cfgRoot, { recursive: true });
+
+  // 1) 构造仅指向子目录与 .txt 文件的无效皮肤包 → listMascotPacks 不应列出
+  const bogusPack = path.join(mascot.userMascotsDir(dataDir), 'bogus-pack');
+  fs.mkdirSync(path.join(bogusPack, 'subdir'), { recursive: true });
+  fs.writeFileSync(path.join(bogusPack, 'note.txt'), 'not an image', 'utf8');
+  fs.writeFileSync(
+    path.join(bogusPack, 'manifest.json'),
+    JSON.stringify({ id: 'bogus-pack', name: 'Bogus', states: { idle: 'subdir', greet: 'note.txt' } }),
+  );
+  const listed = mascot.listMascotPacks({ dataDir, installDir: null, repoRoot: null });
+  assert.equal(listed.some((p) => p.id === 'bogus-pack'), false, '仅含目录与非图片文件的皮肤包不得被列出');
+
+  // 2) 构造含路径穿越与合法回退图的皮肤包 + 仅含越界路径的皮肤包，测试 IPC 运行时
+  const outsideFile = path.join(base, 'secret.svg');
+  fs.writeFileSync(outsideFile, '<svg>secret</svg>', 'utf8');
+  const evilPack = path.join(mascot.userMascotsDir(dataDir), 'evil-pack');
+  fs.mkdirSync(evilPack, { recursive: true });
+  fs.writeFileSync(path.join(evilPack, 'ok.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>', 'utf8');
+  fs.writeFileSync(
+    path.join(evilPack, 'manifest.json'),
+    JSON.stringify({ id: 'evil-pack', name: 'Evil', states: { idle: 'ok.svg', alert: '../../../secret.svg' } }),
+  );
+  const brokenPack = path.join(mascot.userMascotsDir(dataDir), 'zero-pack');
+  fs.mkdirSync(brokenPack, { recursive: true });
+  fs.writeFileSync(path.join(brokenPack, 'empty.svg'), '', 'utf8'); // 0 字节，在 list 中是文件但 load 会跳过
+  fs.writeFileSync(
+    path.join(brokenPack, 'manifest.json'),
+    JSON.stringify({ id: 'zero-pack', name: 'Zero', states: { idle: 'empty.svg' } }),
+  );
+
+  const { code } = mascot.buildMascotIpcSnippet();
+  const handlers = new Map();
+  const realRequire = createRequire(import.meta.url);
+  const sandbox = {
+    require: (id) =>
+      id === 'electron'
+        ? { ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), removeHandler: (ch) => handlers.delete(ch) } }
+        : realRequire(id),
+    process: { ...process, env: { ...process.env, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_CONFIG_DIR: cfgRoot } },
+    globalThis: {},
+    Buffer,
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    RegExp,
+    Error,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(code, sandbox);
+  const handler = handlers.get('agy-purge:mascot');
+
+  mascot.saveMascotConfig(dataDir, { applied: true, enabled: true, packId: 'evil-pack', pluginAssetsDir: path.join(REPO_ROOT, 'assets', 'mascots') }, { allowSystem: true });
+  const rInit = await handler({}, { op: 'init' });
+  assert.equal(rInit.ok, true);
+  assert.equal(rInit.packs.some((p) => p.id === 'bogus-pack'), false, 'IPC listPacks 不得列出非图片皮肤包');
+  assert.equal(rInit.assets.alert, undefined, 'IPC init 必须拦截 manifest 中的路径穿越');
+  assert.match(rInit.assets.idle, /^data:image\/svg\+xml;base64,/);
+
+  // select-pack 切到无有效可加载图片的 zero-pack：必须返回 ok=false 且不篡改 mascot.json 的 packId
+  const rBadSel = await handler({}, { op: 'select-pack', packId: 'zero-pack' });
+  assert.equal(rBadSel.ok, false, '无法加载有效图片的皮肤包 select-pack 必须失败');
+  assert.equal(mascot.mascotConfig(dataDir).packId, 'evil-pack', 'select-pack 失败不得写入损坏的 packId');
+
+  // writeJsonAtomic 写盘失败时必须返回 ok: false 而非吞错返回 ok: true
+  const roDataDir = path.join(base, 'ro-data');
+  fs.mkdirSync(roDataDir, { recursive: true });
+  // 用一个无法写入的配置路径测试：通过将目标文件替换成同名目录制造 writeFileSync EISDIR（先读出 cfg 后制造）
+  // 使用自定义 fs mock 注入 vm 更精确，避免竞态
+  const handlersFail = new Map();
+  const realFs = realRequire('node:fs');
+  const fakeFs = {
+    ...realFs,
+    writeFileSync: () => {
+      throw new Error('EACCES: simulated write failure');
+    },
+    renameSync: () => {
+      throw new Error('EACCES: simulated rename failure');
+    },
+  };
+  const sandboxFail = {
+    require: (id) => {
+      if (id === 'electron') return { ipcMain: { handle: (ch, fn) => handlersFail.set(ch, fn), removeHandler: (ch) => handlersFail.delete(ch) } };
+      if (id === 'node:fs' || id === 'fs') return fakeFs;
+      return realRequire(id);
+    },
+    process: sandbox.process,
+    globalThis: {},
+    Buffer,
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    RegExp,
+    Error,
+  };
+  sandboxFail.globalThis = sandboxFail;
+  vm.runInNewContext(code, sandboxFail);
+  const handlerFail = handlersFail.get('agy-purge:mascot');
+  assert.equal(typeof handlerFail, 'function');
+  const rWriteFail = await handlerFail({}, { op: 'save-config', patch: { muted: true } });
+  assert.equal(rWriteFail.ok, false, 'IPC save-config 写盘失败时绝不能静默返回 ok=true');
+  assert.equal(rWriteFail.error, 'write-failed');
+});

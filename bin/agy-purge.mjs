@@ -196,7 +196,7 @@ async function cmdInstall(args, { label = 'apply' } = {}) {
       const r1 = await cmdDivert(hostArgs);
       const r2 = cmdSonar({ _: ['apply'] });
       const r3 = await cmdFreeze(args, true);
-      const r4 = wantMascot ? cmdMascot({ ...ctxForward, _: ['apply'] }) : 0;
+      const r4 = wantMascot ? cmdMascot({ ...ctxForward, _: ['apply'], _preserveEnabled: args.mascot !== true }) : 0;
       if (r1 !== 0 || r2 !== 0 || r3 !== 0 || r4 !== 0) {
         process.stdout.write('宿主层未全部成功：退出 Antigravity 后可重跑 node bin/agy-purge.mjs reanchor --force 补齐。\n');
       }
@@ -797,6 +797,7 @@ function cmdMascot(args) {
       hostRoot: ctx.host?.root || null,
       dataDir: ctx.dataDir,
       pluginAssetsDir,
+      preserveEnabled: Boolean(args._preserveEnabled),
     });
     if (!r.ok) {
       process.stderr.write(`应用看板娘失败：${r.note || r.why}\n`);
