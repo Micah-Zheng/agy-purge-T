@@ -852,7 +852,8 @@ function cmdMascot(args) {
     for (const p of packs) {
       const mark = p.id === cfg.packId ? '*' : ' ';
       const kind = p.origin === 'user' ? '自定义' : '内置';
-      process.stdout.write(`${mark} ${p.id.padEnd(16)} ${p.name} [${kind}]${p.license ? ` (${p.license})` : ''}\n`);
+      const tint = p.recolor && p.recolor !== 'none' ? ` · ${p.recolor}染色` : '';
+      process.stdout.write(`${mark} ${p.id.padEnd(16)} ${p.name} [${kind}${tint}]${p.license ? ` (${p.license})` : ''}\n`);
     }
     return 0;
   }

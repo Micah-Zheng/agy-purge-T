@@ -1756,3 +1756,102 @@ test('hajimi 哈基米皮肤包：12 态 SVG 加载、music 光环主题、IPC �
     assert.match(loaded.assets[st], /^data:image\/svg\+xml;base64,/, `hajimi 应正常加载状态 ${st}`);
   }
 });
+
+test('server 预览：/api/mascot/preview 返回皮肤预览 URI 与染色元数据、拦截非法 packId，首页包含实时预览画布与四套皮肤', async () => {
+  const vm = await import('node:vm');
+  const { startServer } = await import('../lib/server.mjs');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-srv-prev-'));
+  const gemini = path.join(base, 'gemini');
+  const dataDir = path.join(base, 'data');
+  const root = path.join(gemini, 'config');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  await withTempEnv(
+    {
+      AGY_PURGE_GEMINI_DIR: gemini,
+      AGY_PURGE_DATA: dataDir,
+      ANTIGRAVITY_CONFIG_DIR: undefined,
+      GEMINI_CONFIG_DIR: undefined,
+      PLUGIN_DATA: undefined,
+      ANTIGRAVITY_INSTALL: path.join(base, 'no-host'),
+    },
+    async () => {
+      const srv = await startServer({ root, port: 0 });
+      const actualPort = srv.server.address().port;
+      const baseUrl = `http://127.0.0.1:${actualPort}`;
+      try {
+        const html = await (await fetch(`${baseUrl}/`)).text();
+        assert.match(html, /id="mascot-preview-cv"/, '首页应包含看板娘实时预览画布');
+        for (const id of ['whale', 'whale-gemini', 'hajimi', 'doro']) {
+          assert.match(html, new RegExp(`value="${id}"`), `首页皮肤下拉框应包含 ${id}`);
+        }
+        const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+        assert.ok(scriptMatch, '首页应包含内联脚本');
+        assert.doesNotThrow(() => new vm.Script(scriptMatch[1]), '面板内联脚本必须是合法 JS');
+
+        const rGem = await fetch(`${baseUrl}/api/mascot/preview?pack=whale-gemini`);
+        assert.equal(rGem.status, 200);
+        const jGem = await rGem.json();
+        assert.equal(jGem.ok, true);
+        assert.equal(jGem.pack?.id, 'whale-gemini');
+        assert.equal(jGem.pack?.recolor, 'gemini');
+        assert.match(jGem.previewUri, /^data:image\/webp;base64,/);
+
+        const rHaj = await fetch(`${baseUrl}/api/mascot/preview?pack=hajimi`);
+        assert.equal(rHaj.status, 200);
+        const jHaj = await rHaj.json();
+        assert.equal(jHaj.ok, true);
+        assert.equal(jHaj.pack?.id, 'hajimi');
+        assert.equal(jHaj.pack?.theme?.aura, 'music');
+        assert.match(jHaj.previewUri, /^data:image\/svg\+xml;base64,/);
+
+        const rBad = await fetch(`${baseUrl}/api/mascot/preview?pack=..%2Fetc`);
+        assert.equal(rBad.status, 400);
+        assert.equal((await rBad.json()).ok, false);
+
+        const rMiss = await fetch(`${baseUrl}/api/mascot/preview?pack=does-not-exist`);
+        assert.equal(rMiss.status, 404);
+        assert.equal((await rMiss.json()).ok, false);
+      } finally {
+        await new Promise((r) => srv.server.close(r));
+      }
+    },
+  );
+});
+
+test('CLI mascot 增强：list 输出四套内置皮肤与染色标识，use 可直接切至 whale-gemini 与 hajimi', async () => {
+  const mascot = await import('../lib/mascot.mjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cli-rich-'));
+  const gemini = path.join(base, 'gemini');
+  const cfgRoot = path.join(gemini, 'config');
+  const dataDir = path.join(base, 'data');
+  const hostRoot = path.join(base, 'host');
+  const resDir = path.join(hostRoot, 'resources');
+  fs.mkdirSync(cfgRoot, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  fs.writeFileSync(path.join(resDir, 'app.asar'), buildMockAsar());
+
+  const env = { AGY_PURGE_GEMINI_DIR: gemini, AGY_PURGE_DATA: dataDir, ANTIGRAVITY_INSTALL: hostRoot };
+
+  const rJson = await runCli(['mascot', 'list', '--json', '--root', cfgRoot], env);
+  assert.equal(rJson.status, 0, rJson.stderr || rJson.stdout);
+  const packs = JSON.parse(rJson.stdout);
+  assert.ok(packs.some((p) => p.id === 'whale-gemini' && p.recolor === 'gemini' && p.basePack === 'whale'));
+  assert.ok(packs.some((p) => p.id === 'hajimi' && p.theme?.aura === 'music'));
+
+  const rText = await runCli(['mascot', 'list', '--root', cfgRoot], env);
+  assert.equal(rText.status, 0, rText.stderr || rText.stdout);
+  assert.match(rText.stdout, /whale-gemini[\s\S]*gemini染色/, '文本列表应标注 whale-gemini 的染色预设');
+  assert.match(rText.stdout, /hajimi[\s\S]*哈基米/, '文本列表应列出哈基米');
+
+  const rUseGem = await runCli(['mascot', 'use', 'whale-gemini', '--root', cfgRoot], env);
+  assert.equal(rUseGem.status, 0, rUseGem.stderr || rUseGem.stdout);
+  assert.equal(mascot.mascotConfig(dataDir).packId, 'whale-gemini');
+
+  const rUseHaj = await runCli(['mascot', 'use', 'hajimi', '--root', cfgRoot], env);
+  assert.equal(rUseHaj.status, 0, rUseHaj.stderr || rUseHaj.stdout);
+  assert.equal(mascot.mascotConfig(dataDir).packId, 'hajimi');
+});

@@ -130,14 +130,14 @@ agy-purge unfreeze    # 还原
 
 想在 Antigravity 主窗口里养一只可拖拽、会随思考/工具执行/休息切表情的悬浮看板娘，可按需开启 `mascot` 模块（默认关闭，不强制改动现有用户）：
 
-- **双内置皮肤**：默认内置 MIT 开源「鲸鱼娘」（`whale`，源自 [Sutera-Diffusus/dsh-whale-musume](https://github.com/Sutera-Diffusus/dsh-whale-musume)）与原创矢量「Doro」（`doro`）；支持 `mascot import <目录>` 一键导入本地图片/表情包。
-- **热切换与面板控制**：皮肤放在外部目录，不打进 `app.asar`；切换皮肤或调缩放/透明度/静音后约 2.5–5 秒自动热同步至窗口，无需重启。
+- **四套内置皮肤 + 选择性染色**：内置 MIT 开源「鲸鱼娘」（`whale`，源自 [Sutera-Diffusus/dsh-whale-musume](https://github.com/Sutera-Diffusus/dsh-whale-musume)）、「鲸鱼娘 · Gemini」（`whale-gemini`，零图复制继承并选择性重绘为 Gemini 蓝紫粉星辉配色，保留肤色与白蕾丝）、原创 12 态矢量胖橘猫「哈基米」（`hajimi`）与矢量「Doro」（`doro`）；支持 `basePack` + `recolor` 换色派生与 `mascot import <目录>` 一键导入本地图集。
+- **热切换、氛围光环与面板实时预览**：皮肤放在外部目录，不打进 `app.asar`；自带主题光环（`✦` / `♪` / `✿`）与双击投喂互动；可通过 `agy-purge serve` 实时画布预览并切换，约 2.5–5 秒热同步至窗口，无需重启。
 - **与 `divert` 无损共存**：共享 `app.asar` 原版备份与 `reanchor` 自动重锚，互撤互不影响；`uninstall` 默认保留用户自定义皮肤目录（加 `--purge-mascots` 一并清理）。
 
 ```bash
 agy-purge mascot apply                 # 写入宿主挂钩（先完全退出 Antigravity，或 install --mascot）
-agy-purge mascot list                  # 查看内置与自定义皮肤
-agy-purge mascot use doro              # 热切换为 Doro（或 whale）
+agy-purge mascot list                  # 查看四套内置皮肤与自定义皮肤
+agy-purge mascot use whale-gemini      # 热切换为 Gemini 配色鲸鱼娘（或 hajimi / doro / whale）
 agy-purge mascot import ./my-pack --id my-pet --name "自定义角色"
 agy-purge mascot config --scale 1.15 --opacity 0.95 --muted off
 agy-purge mascot revert                # 彻底移除 app.asar 挂钩

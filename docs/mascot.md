@@ -28,6 +28,8 @@ node bin/agy-purge.mjs mascot status --json
 
 # 3. 列出并热切换皮肤（运行中窗口约 2.5–5 秒自动热同步，无需重启）
 node bin/agy-purge.mjs mascot list
+node bin/agy-purge.mjs mascot use whale-gemini   # Gemini 星辉蓝紫粉染色鲸鱼娘
+node bin/agy-purge.mjs mascot use hajimi         # 哈基米 · 曼波胖橘猫
 node bin/agy-purge.mjs mascot use doro
 node bin/agy-purge.mjs mascot use whale
 
@@ -45,16 +47,18 @@ node bin/agy-purge.mjs mascot use my-doro
 node bin/agy-purge.mjs mascot revert
 ```
 
-也可以运行 `node bin/agy-purge.mjs serve` 打开本地回环面板，在「看板娘」卡片中直接切换皮肤、开关显示/静音、调整缩放、透明度与停靠角落。
+也可以运行 `node bin/agy-purge.mjs serve` 打开本地回环面板，在「看板娘」卡片中**实时预览**（含 Gemini 选择性染色画布渲染）并一键切换皮肤、开关显示/静音、调整缩放、透明度与停靠角落。
 
 ---
 
 ## 内置皮肤与开源署名
 
-| ID | 名称 | 资源形态 | 许可与来源 |
+| ID | 名称 | 资源形态与特效 | 许可与来源 |
 | --- | --- | --- | --- |
 | `whale`（默认） | 鲸鱼娘 | 12 态高清无损 `.webp`（约 1.68 MB） | MIT · 源自 [Sutera-Diffusus/dsh-whale-musume](https://github.com/Sutera-Diffusus/dsh-whale-musume)（完整版权声明见仓库根目录 [NOTICE.md](../NOTICE.md)） |
-| `doro` | Doro | 12 态轻量原创矢量 `.svg`（约 37 KB） | MIT · 本仓库原创矢量立绘，可直接作为自定义 Doro 图集模板 |
+| `whale-gemini` | 鲸鱼娘 · Gemini | 0 KB 额外图像 · 通过 `basePack: "whale"` 复用 12 态并在渲染端做选择性蓝系染色（Gemini 蓝 → 紫 → 玫红，完整保留肤色/白蕾丝/金边）+ 星辉 `✦` 光环与专属台词 | MIT · 复用 `whale` 图源 + 本仓库染色引擎 |
+| `hajimi` | 哈基米 | 12 态原创矢量 `.svg`（约 67 KB）· 曼波胖橘猫（蜂蜜水、小鱼干、炸毛飞机耳哈气、护目镜扳手、提后颈彩蛋）+ 音符 `♪` 光环 | MIT · 本仓库原创矢量立绘 |
+| `doro` | Doro | 12 态轻量原创矢量 `.svg`（约 37 KB）+ 樱花 `✿` 光环 | MIT · 本仓库原创矢量立绘，可直接作为自定义 Doro 图集模板 |
 
 ---
 
@@ -84,6 +88,28 @@ node bin/agy-purge.mjs mascot import "D:\pics\doro" --id doro-custom --name "桃
 
 支持的 12 个状态键：`greet`、`idle`、`thinking`、`running`、`tool`、`success`、`alert`、`petHead`、`petBelly`、`drag`、`coffee`、`sleep`。缺失状态会自动按回退链降级（例如 `thinking` → `running` → `idle`）。
 
+### 方式三：零图复制派生换色皮肤（`basePack` + `recolor`）
+
+在 `<plugin_data>/agy-purge/mascots/<newId>/manifest.json` 中仅写清单，即可复用任意已有皮肤（如 `whale`）的全部状态并叠加选择性蓝系染色与主题光环：
+
+```json
+{
+  "id": "whale-sakura",
+  "name": "鲸鱼娘 · 樱吹雪",
+  "basePack": "whale",
+  "recolor": "sakura",
+  "theme": {
+    "accent": "#FF7BAC",
+    "glow": "rgba(255, 123, 172, 0.44)",
+    "aura": "sakura"
+  }
+}
+```
+
+- 可选 `recolor` 预设：`none`（默认）、`gemini`（星辉蓝紫玫红）、`sakura`（樱花粉）、`cyber`（霓虹青紫）、`gold`（鎏金）。选择性染色仅重绘蓝/青蓝系像素，自动保护肤色、纯白蕾丝与透明通道。
+- 可选 `theme.aura` 环境光环：`none`、`gemini`（`✦` 星芒）、`music`（`♪` 音符）、`sakura`（`✿` 花瓣）。
+- 派生包也可在 `states` 中只覆写个别状态图片，其余状态自动继承自 `basePack`（内置循环继承保护，最大深度 3）。
+
 ### 安全与体积护栏
 
 - `packId` 仅允许 `^[a-zA-Z0-9_-]{1,48}$`，manifest 内图片路径严格限制在皮肤目录内部（拦截 `..` 与绝对路径穿越）。
@@ -94,8 +120,8 @@ node bin/agy-purge.mjs mascot import "D:\pics\doro" --id doro-custom --name "桃
 ## 窗口交互与状态联动
 
 - **左键拖拽**：按住看板娘拖动至窗口任意位置，松手自动吸附并记住偏移；窗口缩小时自动夹紧回可视区域内。
-- **双区互动**：单击上半身触发「摸头（`petHead`）」台词，单击下半身触发「戳肚子（`petBelly`）」台词。
-- **右键菜单 / 齿轮按钮**：快速切换皮肤、隐藏气泡（静音）、调节缩放/透明度、最小化为角落 38px 状态徽章或隐藏看板娘。
+- **双区互动与双击投喂**：单击上半身触发「摸头（`petHead`）」台词与漂浮粒子，单击下半身触发「戳肚子（`petBelly`）」台词，**双击看板娘**即可投喂小憩（`coffee` 态，例如鲸鱼娘喝咖啡、哈基米喝蜂蜜水）。
+- **主题光环与菜单色点**：每个皮肤自带主题色、阴影光晕与专属环境粒子（`✦` / `♪` / `✿`）；右键菜单 / 齿轮按钮带皮肤色点标识，并可一键「投喂小憩」、切换皮肤、隐藏气泡（静音）、调节缩放/透明度、最小化为角落 38px 状态徽章或隐藏看板娘。
 - **工作态联动**：结合界面运行状态与 `plugin_data/agy-purge/log/events.jsonl` 最近事件（仅尾读 4 KB，不修改任何 hook 契约）实时呈现思考、执行、工具调用、完成/急救提醒、小憩与休眠状态。
 
 ---
